@@ -111,6 +111,10 @@ class CodSettlementImportEndpointTest extends TestCase
 
         $this->assertSame(1, SettlementImportFile::query()->count());
         $response->assertJsonPath('data.file.id', $row->id);
+        // Private storage layout is server-side evidence; the HTTP resource
+        // must never expose a buildable disk/path to the client.
+        $response->assertJsonMissingPath('data.file.disk');
+        $response->assertJsonMissingPath('data.file.path');
 
         // #121: import is evidence intake only; no statement or line state.
         $this->assertSame(0, DB::table('cod_settlement_statements')->count());
