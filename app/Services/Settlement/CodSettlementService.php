@@ -12,12 +12,12 @@ use App\Enums\CodStatementType;
 use App\Enums\SettlementMode;
 use App\Exceptions\CodSettlementPrecisionException;
 use App\Exceptions\CodSettlementVarianceException;
-use App\Models\Currency;
 use App\Models\Settlement\CodSettlementLine;
 use App\Models\Settlement\CodSettlementMatchAudit;
 use App\Models\Settlement\CodSettlementStatement;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingProviderEvent;
+use App\Support\Money\ExactMoney;
 use App\Support\UniqueViolation;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
@@ -1071,13 +1071,8 @@ class CodSettlementService
 
     private function decimalPlacesFor(string $currencyCode): int
     {
-        $currency = Currency::query()->where('code', $currencyCode)->first();
-        if ($currency === null || $currency->decimal_places === null) {
-            throw CodSettlementPrecisionException::forCurrency();
-        }
-
-        $decimalPlaces = (int) $currency->decimal_places;
-        if ($decimalPlaces < 0 || $decimalPlaces > 4) {
+        $decimalPlaces = ExactMoney::currencyDecimalPlaces($currencyCode);
+        if ($decimalPlaces === null) {
             throw CodSettlementPrecisionException::forCurrency();
         }
 
@@ -1087,7 +1082,8 @@ class CodSettlementService
     /**
      * Convert a major-unit decimal into integer minor units without floating
      * point arithmetic. More fraction digits than the currency supports is a
-     * precision failure, never a silent round.
+     * precision failure, never a silent round. Padding and the PHP_INT_MAX
+     * guard are delegated to ExactMoney; the fraction-length rule stays here.
      */
     private function toMinorUnits(mixed $amount, int $decimalPlaces): int
     {
@@ -1096,24 +1092,20 @@ class CodSettlementService
         }
 
         $raw = trim((string) $amount);
-        if (!preg_match('/^\d+(?:\.\d+)?$/', $raw)) {
+        if (!preg_match('/^(\d+)(?:\.(\d+))?$/', $raw, $matches)) {
             throw CodSettlementPrecisionException::forAmount();
         }
 
-        [$whole, $fraction] = array_pad(explode('.', $raw, 2), 2, '');
-        if (strlen($fraction) > $decimalPlaces) {
+        if (strlen($matches[2] ?? '') > $decimalPlaces) {
             throw CodSettlementPrecisionException::forAmount();
         }
 
-        $fraction = str_pad($fraction, $decimalPlaces, '0');
-        $digits = ltrim($decimalPlaces === 0 ? $whole : $whole . $fraction, '0') ?: '0';
-        $max = (string) PHP_INT_MAX;
-
-        if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+        $minorUnits = ExactMoney::minorUnits($raw, $decimalPlaces);
+        if ($minorUnits === null) {
             throw CodSettlementPrecisionException::forAmount();
         }
 
-        return (int) $digits;
+        return $minorUnits;
     }
 
     private function stringField(mixed $value, string $field, int $maxLength): string

@@ -108,14 +108,16 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
     private function refund(Order $order, float $amount, string $status = 'approved', ?string $currency = 'USD'): Refund
     {
-        return Refund::create([
+        // Refund rows are read-only COD evidence fixtures here; shipping the
+        // model's RefundRequested event would render queued mail.
+        return Refund::withoutEvents(fn () => Refund::create([
             'order_id' => $order->id,
             'user_id' => $order->user_id,
             'amount' => $amount,
             'currency' => $currency,
             'status' => $status,
             'title' => 'Test refund',
-        ]);
+        ]));
     }
 
     public function test_only_exact_cod_payment_method_can_produce_a_collectible_amount(): void
@@ -293,6 +295,156 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
         $this->assertSame(2500, $amount->refundedMinor);
         $this->assertSame(2500, $amount->collectibleMinor);
+    }
+
+    public function test_legacy_only_executed_refund_reduces_collectible_cod(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => 'legacy-refund-1',
+                'idempotency_key' => 'legacy-idem-1',
+                'amount' => 25,
+                'currency' => 'USD',
+                'provider_ref' => 'provider-refund-1',
+            ]],
+        ]);
+
+        $amount = app(OrderPaidAmountService::class)->forOrder($order);
+
+        $this->assertSame(2500, $amount->refundedMinor);
+        $this->assertSame(2500, $amount->collectibleMinor);
+    }
+
+    public function test_duplicate_legacy_refund_ids_are_counted_once(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [
+                [
+                    'id' => 'legacy-same-id',
+                    'idempotency_key' => 'legacy-idem-a',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+                [
+                    'id' => 'legacy-same-id',
+                    'idempotency_key' => 'legacy-idem-b',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+            ],
+        ]);
+
+        $amount = app(OrderPaidAmountService::class)->forOrder($order);
+
+        $this->assertSame(2500, $amount->refundedMinor);
+        $this->assertSame(2500, $amount->collectibleMinor);
+    }
+
+    public function test_duplicate_legacy_refund_idempotency_keys_are_counted_once(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [
+                [
+                    'idempotency_key' => 'legacy-same-idem',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+                [
+                    'idempotency_key' => 'legacy-same-idem',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+            ],
+        ]);
+
+        $amount = app(OrderPaidAmountService::class)->forOrder($order);
+
+        $this->assertSame(2500, $amount->refundedMinor);
+        $this->assertSame(2500, $amount->collectibleMinor);
+    }
+
+    public function test_duplicate_legacy_refund_provider_references_are_counted_once(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [
+                [
+                    'provider_ref' => 'legacy-provider-ref',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+                [
+                    'provider_ref' => 'legacy-provider-ref',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+            ],
+        ]);
+
+        $amount = app(OrderPaidAmountService::class)->forOrder($order);
+
+        $this->assertSame(2500, $amount->refundedMinor);
+        $this->assertSame(2500, $amount->collectibleMinor);
+    }
+
+    public function test_duplicate_legacy_refund_identity_with_conflicting_amounts_fails_closed(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [
+                [
+                    'id' => 'legacy-conflicting-identity',
+                    'idempotency_key' => 'legacy-idem-a',
+                    'amount' => 25,
+                    'currency' => 'USD',
+                ],
+                [
+                    'id' => 'legacy-conflicting-identity',
+                    'idempotency_key' => 'legacy-idem-b',
+                    'amount' => 30,
+                    'currency' => 'USD',
+                ],
+            ],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.inconsistent_evidence'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
+    }
+
+    public function test_legacy_refund_without_a_usable_identity_fails_closed(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => '',
+                'idempotency_key' => '   ',
+                'provider_ref' => '',
+                'amount' => 25,
+                'currency' => 'USD',
+            ]],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.inconsistent_evidence'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
     }
 
     public function test_refunds_are_deduplicated_by_identity_not_by_amount(): void
@@ -581,6 +733,85 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
         $this->expectException(CodAmountEvidenceException::class);
         $this->expectExceptionMessage(__('cod_amount.mixed_currency'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
+    }
+
+    public function test_legacy_refund_with_mixed_currency_fails_closed(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => 'legacy-refund-egp',
+                'idempotency_key' => 'legacy-idem-egp',
+                'amount' => 10,
+                'currency' => 'EGP',
+            ]],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.mixed_currency'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
+    }
+
+    public function test_legacy_refund_with_missing_currency_fails_closed(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => 'legacy-refund-no-currency',
+                'idempotency_key' => 'legacy-idem-no-currency',
+                'amount' => 10,
+            ]],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.mixed_currency'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
+    }
+
+    public function test_legacy_refund_with_blank_currency_fails_closed(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => 'legacy-refund-blank-currency',
+                'idempotency_key' => 'legacy-idem-blank-currency',
+                'amount' => 10,
+                'currency' => '   ',
+            ]],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.mixed_currency'));
+
+        app(OrderPaidAmountService::class)->forOrder($order);
+    }
+
+    public function test_legacy_refund_with_excess_precision_fails_closed_without_rounding(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $this->capture($order, 100, [
+            '_refunds' => [[
+                'id' => 'legacy-refund-excess-precision',
+                'idempotency_key' => 'legacy-idem-excess-precision',
+                'amount' => 10.125,
+                'currency' => 'USD',
+            ]],
+        ]);
+
+        $this->expectException(CodAmountEvidenceException::class);
+        $this->expectExceptionMessage(__('cod_amount.invalid_amount'));
 
         app(OrderPaidAmountService::class)->forOrder($order);
     }

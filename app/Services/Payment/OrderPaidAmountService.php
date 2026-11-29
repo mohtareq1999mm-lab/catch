@@ -8,6 +8,7 @@ use App\DTOs\Payment\CollectibleCodAmount;
 use App\Exceptions\CodAmountEvidenceException;
 use App\Models\Currency;
 use App\Services\Refund\RefundService;
+use App\Support\Money\ExactMoney;
 use Marvel\Database\Models\Order;
 use Marvel\Database\Models\Refund;
 use Marvel\Database\Models\Transaction;
@@ -23,10 +24,10 @@ use Marvel\Database\Models\Transaction;
  * currency/precision metadata is normalized separately and never calculates money.
  *
  * Evidence is restricted to the Marvel order (grand total and currency),
- * captured Marvel transactions, and canonical approved refunds. Legacy
- * gateway_response['_refunds'] rows are deliberately NOT represented: the
- * canonical refunds table is the single refund authority, so a refund cannot
- * be counted twice by appearing in both places.
+ * captured Marvel transactions, and the refund ledger. Canonical approved refunds
+ * are the single authority whenever at least one exists. Only when no
+ * canonical row exists are executed legacy gateway_response['_refunds'] rows
+ * consulted, so a refund cannot be counted twice by appearing in both places.
  *
  * No client amount, fee rule, tax rule, currency conversion, fallback paid
  * total, or default currency is accepted. Ambiguous evidence fails closed.
@@ -95,13 +96,7 @@ final class OrderPaidAmountService
         $currencyCode = strtoupper(trim((string) ($order->currency_code ?? '')));
         $decimalPlaces = 0;
         if (preg_match('/^[A-Z]{3}$/', $currencyCode)) {
-            $currency = Currency::query()->where('code', $currencyCode)->first();
-            if ($currency !== null && $currency->decimal_places !== null) {
-                $candidate = (int) $currency->decimal_places;
-                if ($candidate >= 0 && $candidate <= 4) {
-                    $decimalPlaces = $candidate;
-                }
-            }
+            $decimalPlaces = ExactMoney::currencyDecimalPlaces($currencyCode) ?? 0;
         } else {
             $currencyCode = '';
         }
@@ -156,17 +151,19 @@ final class OrderPaidAmountService
 
     private function decimalPlaces(string $currencyCode): int
     {
+        $decimalPlaces = ExactMoney::currencyDecimalPlaces($currencyCode);
+        if ($decimalPlaces !== null) {
+            return $decimalPlaces;
+        }
+
+        // Preserve the distinct fail-closed messages for missing metadata and
+        // for an out-of-range precision value.
         $currency = Currency::query()->where('code', $currencyCode)->first();
         if ($currency === null || $currency->decimal_places === null) {
             throw CodAmountEvidenceException::missingPrecision();
         }
 
-        $decimalPlaces = (int) $currency->decimal_places;
-        if ($decimalPlaces < 0 || $decimalPlaces > 4) {
-            throw CodAmountEvidenceException::invalidPrecision();
-        }
-
-        return $decimalPlaces;
+        throw CodAmountEvidenceException::invalidPrecision();
     }
 
     private function capturedMinor(Order $order, string $currencyCode, int $decimalPlaces): int
@@ -276,19 +273,23 @@ final class OrderPaidAmountService
     }
 
     /**
-     * Canonical approved refunds are the single refund authority. Each row is
-     * counted once by its primary-key identity, never by amount, and legacy
-     * gateway ledger entries are ignored rather than added a second time.
+     * Canonical approved refunds are the single authority whenever at least
+     * one exists. Each row is counted once by its primary-key identity, never
+     * by amount, and legacy gateway ledger entries are ignored rather than
+     * added a second time. Legacy entries are consulted only when the
+     * canonical ledger is empty.
      */
     private function refundedMinor(Order $order, string $currencyCode, int $decimalPlaces): int
     {
-        $refundedMinor = 0;
-
-        Refund::query()
+        $refunds = Refund::query()
             ->where('order_id', $order->getKey())
             ->where('status', RefundService::STATUS_APPROVED)
             ->orderBy('id')
-            ->each(function (Refund $refund) use ($currencyCode, $decimalPlaces, &$refundedMinor): void {
+            ->get();
+
+        if ($refunds->isNotEmpty()) {
+            $refundedMinor = 0;
+            foreach ($refunds as $refund) {
                 $refundCurrency = strtoupper(trim((string) (
                     $refund->getRawOriginal('currency') ?? $refund->currency ?? ''
                 )));
@@ -300,9 +301,97 @@ final class OrderPaidAmountService
                     $this->rawAmount($refund, 'amount'),
                     $decimalPlaces
                 );
+            }
+
+            return $refundedMinor;
+        }
+
+        return $this->legacyRefundedMinor($order, $currencyCode, $decimalPlaces);
+    }
+
+    /**
+     * Executed provider-ledger refunds on captured transactions. PaymentRefundService
+     * writes these only after a successful provider call; each entry is counted
+     * once by stable identity (id, then idempotency key, then provider reference);
+     * duplicate identities with conflicting amounts fail closed.
+     */
+    private function legacyRefundedMinor(Order $order, string $currencyCode, int $decimalPlaces): int
+    {
+        $refundedMinor = 0;
+        $identities = [];
+
+        Transaction::query()
+            ->where('order_id', $order->getKey())
+            ->whereIn('status', self::CAPTURED_STATUSES)
+            ->orderBy('id')
+            ->each(function (Transaction $transaction) use ($order, $currencyCode, $decimalPlaces, &$refundedMinor, &$identities): void {
+                $state = strtolower(trim((string) ($transaction->capture_state ?? '')));
+                if ($state !== '' && !in_array($state, self::SUCCESSFUL_CAPTURE_STATES, true)) {
+                    return;
+                }
+
+                $this->assertTransactionEvidenceBelongsToOrder($transaction, $order, $currencyCode);
+
+                $response = $transaction->gateway_response;
+                if (!is_array($response)) {
+                    return;
+                }
+
+                $ledger = $response['_refunds'] ?? [];
+                if (!is_array($ledger)) {
+                    return;
+                }
+
+                foreach ($ledger as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+
+                    $identity = $this->legacyRefundIdentity($entry);
+                    if ($identity === null) {
+                        throw CodAmountEvidenceException::inconsistentEvidence();
+                    }
+                    $entryCurrency = strtoupper(trim((string) ($entry['currency'] ?? '')));
+                    if ($entryCurrency !== $currencyCode) {
+                        throw CodAmountEvidenceException::mixedCurrency();
+                    }
+
+                    $minor = $this->toMinorUnits($entry['amount'] ?? null, $decimalPlaces);
+                    if (isset($identities[$identity])) {
+                        if ($identities[$identity] !== $minor) {
+                            throw CodAmountEvidenceException::inconsistentEvidence();
+                        }
+
+                        continue;
+                    }
+                    $identities[$identity] = $minor;
+
+                    $refundedMinor += $minor;
+                }
             });
 
         return $refundedMinor;
+    }
+
+    private function legacyRefundIdentity(array $entry): ?string
+    {
+        foreach ([
+            ['id', 'id:'],
+            ['idempotency_key', 'idempotency:'],
+            ['provider_ref', 'provider:'],
+        ] as [$field, $prefix]) {
+            $value = $entry[$field] ?? null;
+            if (!is_int($value) && !is_string($value)) {
+                continue;
+            }
+
+            $value = trim((string) $value);
+            if ($value !== '') {
+                return $prefix.$value;
+            }
+        }
+
+        return null;
     }
 
     private function rawAmount(Order|Refund|Transaction $model, string $column): mixed
@@ -317,6 +406,7 @@ final class OrderPaidAmountService
      * strings are normalised without rounding; trailing fractional zeros are
      * canonicalised because MySQL stores money with fixed scale, but a
      * non-zero fraction beyond the currency's precision is never rounded.
+     * Padding and the PHP_INT_MAX guard are delegated to ExactMoney.
      */
     private function toMinorUnits(mixed $amount, int $decimalPlaces): int
     {
@@ -338,17 +428,13 @@ final class OrderPaidAmountService
             throw CodAmountEvidenceException::invalidAmount();
         }
 
-        $digits = $decimalPlaces === 0
-            ? $matches[1]
-            : $matches[1].str_pad($fraction, $decimalPlaces, '0');
-        $digits = ltrim($digits, '0') ?: '0';
-        $max = (string) PHP_INT_MAX;
-
-        if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+        $normalized = $fraction === '' ? $matches[1] : $matches[1].'.'.$fraction;
+        $minorUnits = ExactMoney::minorUnits($normalized, $decimalPlaces);
+        if ($minorUnits === null) {
             throw CodAmountEvidenceException::invalidAmount();
         }
 
-        return (int) $digits;
+        return $minorUnits;
     }
 
     private function exactDecimalString(int|float|string $amount): string
