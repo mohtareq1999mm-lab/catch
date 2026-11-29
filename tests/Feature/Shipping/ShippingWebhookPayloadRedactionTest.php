@@ -27,6 +27,10 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
             'shipping.providers.null.modes.sandbox.webhook.version' => 'v1',
             'shipping.webhook_rate_limit.max_attempts' => 60,
             'shipping.webhook_rate_limit.decay_seconds' => 60,
+            // Tests run with a direct REMOTE_ADDR; trust the loopback as the
+            // configured proxy boundary so the fail-closed limiter (#153) can
+            // derive the source IP before signature verification.
+            'shipping.webhook_rate_limit.trusted_proxies' => ['127.0.0.1'],
             'shipping.webhook_fingerprints.current_version' => 'v1',
             'shipping.webhook_fingerprints.keys' => ['v1' => 'fingerprint-secret-v1'],
         ]);
@@ -54,8 +58,9 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
             'nationalId' => '29801010101010',
         ];
 
+        // #212: acceptance is a 202 inbox-only acknowledgement.
         $response = $this->postWebhook($payload);
-        $response->assertStatus(200);
+        $response->assertStatus(202);
 
         $event = ShippingWebhookEvent::firstOrFail();
         $encoded = json_encode($event->redacted_payload, JSON_THROW_ON_ERROR);
@@ -82,7 +87,7 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
         ];
         $raw = json_encode($payload, JSON_THROW_ON_ERROR);
 
-        $this->postWebhook($payload)->assertStatus(200);
+        $this->postWebhook($payload)->assertStatus(202);
 
         $event = ShippingWebhookEvent::firstOrFail();
         $stored = json_encode($event->getAttributes(), JSON_THROW_ON_ERROR);
@@ -96,7 +101,7 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
     public function test_stable_provider_event_id_is_primary_identity(): void
     {
         $payload = $this->payload(['id' => 'evt_provider_primary_159', 'status' => 'delivered']);
-        $this->postWebhook($payload)->assertStatus(200);
+        $this->postWebhook($payload)->assertStatus(202);
 
         $event = ShippingWebhookEvent::firstOrFail();
         $this->assertSame('evt_provider_primary_159', $event->event_key);
@@ -108,7 +113,7 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
         $payload = $this->payload();
         unset($payload['id']);
 
-        $this->postWebhook($payload)->assertStatus(200);
+        $this->postWebhook($payload)->assertStatus(202);
 
         $event = ShippingWebhookEvent::firstOrFail();
         $this->assertStringStartsWith('fp:v1:', $event->event_key);
@@ -124,7 +129,7 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
         $rawB = json_encode($base + ['ignored_debug' => 'x'], JSON_THROW_ON_ERROR);
         $this->assertNotSame($rawA, $rawB);
 
-        $this->postWebhook($base)->assertStatus(200);
+        $this->postWebhook($base)->assertStatus(202);
         $firstKey = ShippingWebhookEvent::firstOrFail()->event_key;
 
         $this->travel(5)->minutes();
@@ -143,7 +148,7 @@ class ShippingWebhookPayloadRedactionTest extends TestCase
         unset($payload['id']);
 
         config(['shipping.webhook_fingerprints.current_version' => 'v1', 'shipping.webhook_fingerprints.keys' => ['v1' => 'secret-v1']]);
-        $this->postWebhook($payload)->assertStatus(200)->assertJsonPath('data.status', 'accepted');
+        $this->postWebhook($payload)->assertStatus(202)->assertJsonPath('data.status', 'accepted');
         $firstKey = ShippingWebhookEvent::firstOrFail()->event_key;
         $this->assertStringStartsWith('fp:v1:', $firstKey);
 

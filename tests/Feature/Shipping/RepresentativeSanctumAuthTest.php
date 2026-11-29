@@ -149,8 +149,10 @@ class RepresentativeSanctumAuthTest extends TestCase
         $attemptResponse = $this->getJson('/api/v1/representative/attempts/' . $attempt->id)
             ->assertOk()
             ->assertJsonPath('data.id', $attempt->id);
-        $this->assertArrayNotHasKey('failure_reason', $attemptResponse->json('data'));
-        $this->assertArrayNotHasKey('metadata', $attemptResponse->json('data'));
+        // #164 (PR #220): the representative's own attempt read exposes the
+        // failure_reason/metadata they recorded; the ownership recheck scopes
+        // it to their assignments.
+        $this->assertSame('customer_unavailable', $attemptResponse->json('data.failure_reason'));
 
         $podResponse = $this->getJson('/api/v1/representative/pods/' . $pod->id)
             ->assertOk()

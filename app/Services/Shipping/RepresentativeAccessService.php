@@ -17,7 +17,7 @@ class RepresentativeAccessService
             ->first();
 
         if (!$representative) {
-            abort(403, 'Active delivery representative profile required.');
+            abort(403, __('shipping.representative_profile_required'));
         }
 
         return $representative;

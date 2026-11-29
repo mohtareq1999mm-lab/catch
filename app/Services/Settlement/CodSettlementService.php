@@ -767,7 +767,10 @@ class CodSettlementService
             throw $this->invalidPayload('order_id');
         }
         if (isset($identity['currency_code']) && $currency !== $identity['currency_code']) {
-            throw $this->invalidPayload('order_id');
+            // #121: a line/order currency contradicting the statement header
+            // currency is a fail-closed currency conflict, not a malformed
+            // order reference; implicit conversion is never allowed.
+            throw CodSettlementPrecisionException::forMixedCurrency();
         }
     }
 
@@ -815,7 +818,10 @@ class CodSettlementService
         }
 
         if ($lineCurrency !== $currencyCode) {
-            throw $this->invalidPayload('order_id');
+            // #121: a line currency contradicting the resolved statement
+            // currency is a fail-closed currency conflict, never a malformed
+            // order reference; implicit conversion is never allowed.
+            throw CodSettlementPrecisionException::forMixedCurrency();
         }
 
         $lineDecimalPlaces = $this->decimalPlacesFor($lineCurrency);

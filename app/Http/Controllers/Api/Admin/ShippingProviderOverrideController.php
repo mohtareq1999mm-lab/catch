@@ -46,6 +46,9 @@ final class ShippingProviderOverrideController extends WmsAdminController
                 // warehouse scope above; the service must not re-derive it
                 // from ambient auth or legacy order-status permissions.
                 TransitionActor::admin($request->user()),
+                // #239: the audit client ip is explicit controller input; the
+                // service never consults the ambient request() context.
+                $request->ip(),
             );
         } catch (ProviderOverrideConflictException) {
             return $this->apiResponse(

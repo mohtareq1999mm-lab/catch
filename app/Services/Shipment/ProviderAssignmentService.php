@@ -87,9 +87,16 @@ final class ProviderAssignmentService
     /**
      * #162: the authority boundary passes the actor explicitly. Ambient auth
      * is never consulted here; a missing actor is an unauthenticated/system
-     * override, not an implied admin.
+     * override, not an implied admin. #239: the audit ip_address is likewise
+     * explicit caller input, never an ambient request() consultation.
      */
-    public function override(Shipment $shipment, string $providerCode, string $reason, ?TransitionActor $actor = null): Shipment
+    public function override(
+        Shipment $shipment,
+        string $providerCode,
+        string $reason,
+        ?TransitionActor $actor = null,
+        ?string $ipAddress = null,
+    ): Shipment
     {
         // The FormRequest owns required/string/max:500; only whitespace-only
         // input survives it and needs a translated rejection here.
@@ -100,7 +107,7 @@ final class ProviderAssignmentService
 
         $assignment = $this->forProvider($providerCode);
 
-        return DB::transaction(function () use ($shipment, $assignment, $reason, $actor): Shipment {
+        return DB::transaction(function () use ($shipment, $assignment, $reason, $actor, $ipAddress): Shipment {
             $locked = Shipment::whereKey($shipment->getKey())->lockForUpdate()->firstOrFail();
 
             if ($this->hasAwbEvidence($locked)) {
@@ -187,7 +194,7 @@ final class ProviderAssignmentService
                 'customer_description_key' => 'tracking.shipment.provider_overridden_description',
                 'admin_notes' => $reason,
                 'source' => $source,
-                'ip_address' => request()->ip(),
+                'ip_address' => $ipAddress,
             ]);
 
             return $locked->fresh();

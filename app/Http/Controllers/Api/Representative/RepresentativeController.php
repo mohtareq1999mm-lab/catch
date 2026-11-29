@@ -81,7 +81,7 @@ class RepresentativeController extends Controller
     {
         $representative = $request->attributes->get('deliveryRepresentative');
         if (!$representative instanceof DeliveryRepresentative) {
-            abort(403, 'Active delivery representative profile required.');
+            abort(403, __('shipping.representative_profile_required'));
         }
 
         return $representative;

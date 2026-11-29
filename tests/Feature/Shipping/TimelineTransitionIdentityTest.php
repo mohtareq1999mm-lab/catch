@@ -189,19 +189,33 @@ class TimelineTransitionIdentityTest extends TestCase
                     'label_created' => ShipmentStatus::LABEL_CREATED->value,
                 ],
             ],
+            'shipping.webhook_rate_limit.max_attempts' => 60,
+            'shipping.webhook_rate_limit.decay_seconds' => 60,
+            // Tests run with a direct REMOTE_ADDR; trust the loopback as the
+            // configured proxy boundary so the fail-closed limiter (#153) can
+            // derive the source IP before signature verification.
+            'shipping.webhook_rate_limit.trusted_proxies' => ['127.0.0.1'],
         ]);
 
         [$order, $shipment] = $this->fixture();
+
+        // #153/#239: the processor's ordering baseline is the shipment's last
+        // write. A payload whose occurred_at predates the shipment baseline is
+        // correctly classified OUT_OF_ORDER_EVENT and must not transition, so
+        // the fixture anchors the shipment before a current occurred_at.
+        $occurredAt = now();
         $shipment->forceFill([
             'provider_code' => 'null',
             'provider_mode' => 'sandbox',
+            'created_at' => $occurredAt->copy()->subMinutes(5),
+            'updated_at' => $occurredAt->copy()->subMinutes(5),
         ])->save();
 
         $payload = [
             'id' => 'evt_157_duplicate',
             'event_type' => 'shipment.status_changed',
             'status' => 'label_created',
-            'occurred_at' => '2026-11-24T10:00:00Z',
+            'occurred_at' => $occurredAt->toAtomString(),
             'metadata' => ['shipment_uuid' => $shipment->uuid],
         ];
         $raw = json_encode($payload, JSON_THROW_ON_ERROR);

@@ -301,7 +301,12 @@ class ProofOfDeliveryFoundationTest extends TestCase
         $otherShipment = $this->createShipment();
         $user = User::factory()->create();
 
-        $rep = \App\Models\Shipping\DeliveryRepresentative::query()->create(['name' => 'Rep', 'is_active' => true]);
+        $rep = \App\Models\Shipping\DeliveryRepresentative::query()->create([
+            // #173: a representative profile requires a linked user.
+            'name' => 'Rep',
+            'user_id' => User::factory()->create()->id,
+            'is_active' => true,
+        ]);
         $otherAssignment = ShipmentAssignment::query()->create([
             'shipment_id' => $otherShipment->id,
             'delivery_representative_id' => $rep->id,

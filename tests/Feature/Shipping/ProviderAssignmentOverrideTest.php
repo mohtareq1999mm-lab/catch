@@ -7,6 +7,7 @@ namespace Tests\Feature\Shipping;
 use App\Exceptions\CarrierConfigurationException;
 use App\Models\Fulfillment\Fulfillment;
 use App\Models\Fulfillment\Warehouse;
+use App\Models\OrderTrackingEvent;
 use App\Models\Shipment;
 use App\Services\Shipment\ProviderAssignmentService;
 use App\Services\Shipment\ShipmentService;
@@ -280,6 +281,15 @@ class ProviderAssignmentOverrideTest extends TestCase
         $this->assertSame('carrier capacity incident', $activity->properties['reason']);
         $this->assertSame('internal', $activity->properties['old']['provider_code']);
         $this->assertSame('alternate', $activity->properties['new']['provider_code']);
+
+        // #239: the audit ip is explicit controller input (the HTTP request
+        // ip), never an ambient service-side request() read.
+        $timeline = OrderTrackingEvent::query()
+            ->where('order_id', $shipment->order_id)
+            ->where('event_type', 'shipment.provider_overridden')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame('127.0.0.1', $timeline->ip_address);
     }
 
     public function test_override_establishes_the_first_external_mode_and_audits_it(): void

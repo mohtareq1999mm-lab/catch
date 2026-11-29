@@ -13,6 +13,7 @@ return [
     'webhook_invalid_payload' => 'Shipping webhook payload is invalid.',
     'webhook_rate_limited' => 'Too many shipping webhook deliveries. Please retry later.',
     'webhook_unavailable' => 'Shipping webhook verification is temporarily unavailable.',
+    'representative_profile_required' => 'Active delivery representative profile required.',
     'delivery_attempt' => [
         'representative_required' => 'Active delivery representative profile required.',
         'invalid_status' => 'Invalid delivery attempt status.',

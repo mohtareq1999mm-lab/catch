@@ -32,20 +32,11 @@ class ProviderOverrideAuditTest extends TestCase
     {
         parent::setUp();
 
+        // #149/#175: the built-in `internal` provider is mode `internal` only;
+        // base config owns that block. Overriding FROM internal TO a carrier
+        // sandbox is the documented first-override path.
         config([
             'shipping.default_provider' => 'internal',
-            'shipping.providers.internal' => [
-                'adapter' => \App\Services\Shipment\Providers\NullCarrierGateway::class,
-                'mode' => 'sandbox',
-                'account_code' => 'internal-test',
-                'service_level' => 'standard',
-                'channels' => ['web'],
-                'geographies' => ['EG'],
-                'modes' => [
-                    'sandbox' => ['enabled' => true, 'credentials' => ['api_key' => 'sandbox-key'], 'status_map' => ['version' => 'v1', 'statuses' => []]],
-                    'production' => ['enabled' => false, 'credentials' => [], 'status_map' => ['version' => 'v1', 'statuses' => []]],
-                ],
-            ],
             'shipping.providers.alternate' => [
                 'adapter' => \App\Services\Shipment\Providers\NullCarrierGateway::class,
                 'mode' => 'sandbox',
@@ -53,10 +44,17 @@ class ProviderOverrideAuditTest extends TestCase
                 'service_level' => 'express',
                 'channels' => ['web'],
                 'geographies' => ['EG'],
-                'modes' => [
-                    'sandbox' => ['enabled' => true, 'credentials' => ['api_key' => 'sandbox-key'], 'status_map' => ['version' => 'v2', 'statuses' => []]],
-                    'production' => ['enabled' => false, 'credentials' => [], 'status_map' => ['version' => 'v2', 'statuses' => []]],
+                'polling' => [
+                    'supported' => false,
+                    'cursor_type' => null,
+                    'pagination' => null,
+                    'overlap_window_seconds' => 0,
                 ],
+                'modes' => ['sandbox' => [
+                    'enabled' => true,
+                    'credentials' => ['api_key' => 'sandbox-key'],
+                    'status_map' => ['version' => 'v2', 'statuses' => []],
+                ]],
             ],
         ]);
 
@@ -71,7 +69,12 @@ class ProviderOverrideAuditTest extends TestCase
 
     private function order(): Order
     {
-        Currency::create(['code' => 'EGP', 'name' => 'EGP', 'symbol' => 'E', 'decimal_places' => 2, 'is_active' => true]);
+        Currency::firstOrCreate(['code' => 'EGP'], [
+            'name' => 'EGP',
+            'symbol' => 'E',
+            'decimal_places' => 2,
+            'is_active' => true,
+        ]);
         $customer = User::factory()->create(['type' => 'customer']);
         return Order::create([
             'user_id' => $customer->id,
@@ -135,6 +138,10 @@ class ProviderOverrideAuditTest extends TestCase
         $this->assertSame(get_class($this->admin), $activity->causer_type);
         $this->assertSame('human', $activity->properties['context']['actor']['type']);
         $this->assertSame($this->admin->id, (int) $activity->properties['context']['actor']['user_id']);
+
+        // #239: the audit ip is explicit controller input (the HTTP request
+        // ip), recorded on the timeline event.
+        $this->assertSame('127.0.0.1', $event->ip_address);
     }
 
     public function test_override_translation_keys_exist_in_english_and_arabic(): void
@@ -155,6 +162,8 @@ class ProviderOverrideAuditTest extends TestCase
     {
         $shipment = $this->shipment();
 
+        // No explicit ip: the service must not consult the ambient request(),
+        // so the audit row carries no client ip at all.
         app(ProviderAssignmentService::class)->override($shipment, 'alternate', 'automated reroute');
 
         $event = OrderTrackingEvent::query()
@@ -166,6 +175,18 @@ class ProviderOverrideAuditTest extends TestCase
         $this->assertSame('system', $event->source);
         $this->assertNull($event->actor_id);
         $this->assertSame('System', $event->actor_name);
+        $this->assertNull($event->ip_address);
+
+        // #239: the caller passes the audit ip explicitly when one exists.
+        $explicit = $this->shipment();
+        app(ProviderAssignmentService::class)->override($explicit, 'alternate', 'automated reroute', null, '10.9.8.7');
+
+        $explicitEvent = OrderTrackingEvent::query()
+            ->where('order_id', $explicit->order_id)
+            ->where('event_type', 'shipment.provider_overridden')
+            ->firstOrFail();
+
+        $this->assertSame('10.9.8.7', $explicitEvent->ip_address);
     }
 
     public function test_override_never_dispatches_status_change_event(): void
