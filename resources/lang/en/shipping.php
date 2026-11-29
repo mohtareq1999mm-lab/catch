@@ -15,7 +15,6 @@ return [
     'webhook_unavailable' => 'Shipping webhook verification is temporarily unavailable.',
     'representative_profile_required' => 'Active delivery representative profile required.',
     'delivery_attempt' => [
-        'representative_required' => 'Active delivery representative profile required.',
         'invalid_status' => 'Invalid delivery attempt status.',
         'reason_required' => 'A reason is required when status is other.',
         'assignment_inactive' => 'Assignment is not active.',

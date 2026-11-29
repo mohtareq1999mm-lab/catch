@@ -10,6 +10,7 @@ use App\Models\Shipping\DeliveryRepresentative;
 use App\Models\Shipping\ShipmentAssignment;
 use App\Models\Shipping\ShipmentDeliveryAttempt;
 use App\Services\Shipping\DeliveryAttemptService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -18,7 +19,6 @@ use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
 use Marvel\Database\Models\Order;
 use Marvel\Database\Models\User;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class DeliveryAttemptRepresentativeApiTest extends TestCase
@@ -45,8 +45,6 @@ class DeliveryAttemptRepresentativeApiTest extends TestCase
         $this->assertSame([
             'status' => 'other',
             'failure_reason' => 'Gate closed by security',
-            'error' => null,
-            'error_field' => null,
         ], DeliveryAttemptStatus::normalizeAttempt([
             'status' => '  other  ',
             'failure_reason' => '  Gate closed by security  ',
@@ -55,11 +53,17 @@ class DeliveryAttemptRepresentativeApiTest extends TestCase
         $this->assertSame([
             'status' => 'delivered',
             'failure_reason' => null,
-            'error' => null,
-            'error_field' => null,
         ], DeliveryAttemptStatus::normalizeAttempt([
             'status' => 'delivered',
             'failure_reason' => 'must be ignored',
+        ]));
+
+        $this->assertSame([
+            'status' => 'not_a_real_status',
+            'failure_reason' => null,
+        ], DeliveryAttemptStatus::normalizeAttempt([
+            'status' => '  not_a_real_status  ',
+            'failure_reason' => 'ignored',
         ]));
     }
 
@@ -238,21 +242,11 @@ class DeliveryAttemptRepresentativeApiTest extends TestCase
         ])->assertStatus(404);
     }
 
-    public function test_service_messages_use_translation_keys(): void
+    public function test_stateful_service_messages_use_translation_keys(): void
     {
-        [$rep, $user] = $this->makeRepUser('Rep A', 'rep-a@example.test');
+        [$rep] = $this->makeRepUser('Rep A', 'rep-a@example.test');
         $assignment = $this->assign($this->createShipment(), $rep);
         $service = app(DeliveryAttemptService::class);
-
-        try {
-            $service->recordAttempt($rep->id, $assignment, ['status' => 'other']);
-            $this->fail('Missing reason must be rejected.');
-        } catch (ValidationException $e) {
-            $this->assertSame(
-                __('shipping.delivery_attempt.reason_required'),
-                $e->errors()['failure_reason'][0]
-            );
-        }
 
         $assignment->update(['status' => 'completed']);
         try {
@@ -264,16 +258,51 @@ class DeliveryAttemptRepresentativeApiTest extends TestCase
                 $e->errors()['assignment'][0]
             );
         }
+    }
+
+    public function test_representative_access_is_authorized_by_policy_and_middleware(): void
+    {
+        [$rep, $user] = $this->makeRepUser('Rep A', 'rep-a@example.test');
+        $assignment = $this->assign($this->createShipment(), $rep);
+        $this->assertTrue(Gate::forUser($user)->allows('access', DeliveryRepresentative::class));
 
         $orphan = User::factory()->create([
             'name' => 'Orphan',
             'email' => 'orphan@example.test',
         ]);
+
         try {
-            $service->resolveRepresentative($orphan);
-            $this->fail('Missing representative profile must be rejected.');
-        } catch (HttpException $e) {
-            $this->assertSame(__('shipping.delivery_attempt.representative_required'), $e->getMessage());
+            Gate::forUser($orphan)->authorize('access', DeliveryRepresentative::class);
+            $this->fail('Missing representative profile must be denied.');
+        } catch (AuthorizationException $e) {
+            $this->assertSame(__('shipping.representative_profile_required'), $e->getMessage());
+        }
+
+        Sanctum::actingAs($orphan);
+        $this->postJson('/api/v1/representative/assignments/' . $assignment->id . '/attempts', [
+            'status' => 'customer_unavailable',
+            'failure_reason' => 'No answer',
+        ])->assertForbidden()
+            ->assertJsonPath('message', __('shipping.representative_profile_required'));
+
+        $this->assertDatabaseMissing('shipment_delivery_attempts', ['shipment_assignment_id' => $assignment->id]);
+    }
+
+    public function test_representative_middleware_resolves_profile_once(): void
+    {
+        [, $user] = $this->makeRepUser('Rep A', 'rep-a@example.test');
+        Sanctum::actingAs($user);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        try {
+            $this->getJson('/api/v1/representative/me')->assertOk();
+            $queries = collect(DB::getQueryLog())->filter(
+                static fn (array $query): bool => str_contains($query['query'], 'delivery_representatives')
+            );
+            $this->assertCount(1, $queries);
+        } finally {
+            DB::disableQueryLog();
         }
     }
 
