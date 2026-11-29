@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models\Shipping;
 
+use App\Enums\Shipping\ShippingWebhookMatchStatus;
 use App\Models\Shipment;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -56,6 +57,7 @@ class ShippingWebhookEvent extends Model
 
     protected $casts = [
         'redacted_payload' => 'array',
+        'match_status' => ShippingWebhookMatchStatus::class,
         'received_at' => 'datetime',
         'occurred_at' => 'datetime',
     ];

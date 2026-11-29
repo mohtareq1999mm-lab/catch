@@ -24,7 +24,8 @@ use Marvel\Database\Models\Transaction;
  * currency/precision metadata is normalized separately and never calculates money.
  *
  * Evidence is restricted to the Marvel order (grand total and currency),
- * captured Marvel transactions, and the refund ledger. Canonical approved refunds
+ * the latest qualifying captured Marvel transaction, and the refund ledger.
+ * Canonical approved refunds
  * are the single authority whenever at least one exists. Only when no
  * canonical row exists are executed legacy gateway_response['_refunds'] rows
  * consulted, so a refund cannot be counted twice by appearing in both places.
@@ -174,23 +175,21 @@ final class OrderPaidAmountService
             throw CodAmountEvidenceException::missingPaidEvidence();
         }
 
-        $total = 0;
-        foreach ($captured as $row) {
-            $total += $row['minor'];
-        }
-
-        return $total;
+        return $captured === [] ? 0 : $captured[array_key_first($captured)]['minor'];
     }
 
     /**
-     * Qualifying captured transactions, deduped by capture identity so duplicate
-     * rows do not inflate collectible COD. Distinct legitimate captures (different
-     * gateway/idempotency identity) are summed; this preserves partial-capture
-     * correctness while preventing duplicate-row inflation.
+     * Qualifying captured transactions ordered by recency, matching the
+     * order->transactions()->latest() rule used by PaymentCompletionService's
+     * duplicate detection. Only the first (latest) row is authoritative for
+     * collectible COD; older distinct captures are not summed.
      *
-     * Identity key: gateway_transaction_id, then idempotency_key. Captures
-     * lacking both stable identities cannot be proven distinct; any ambiguous
-     * no-identity duplicate evidence fails closed (AC2/AC4).
+     * Duplicate rows sharing one stable identity are counted once, and a
+     * conflicting duplicate amount fails closed. Captures lacking both stable
+     * identities cannot be proven distinct; any ambiguous no-identity evidence
+     * fails closed (AC2/AC4).
+     *
+     * Identity key: gateway_transaction_id, then idempotency_key.
      *
      * @return array<string, array{id: int, minor: int}>
      */
@@ -202,7 +201,9 @@ final class OrderPaidAmountService
         Transaction::query()
             ->where('order_id', $order->getKey())
             ->whereIn('status', self::CAPTURED_STATUSES)
-            ->orderBy('id')
+            ->latest()
+            ->orderBy('id', 'desc')
+            ->get()
             ->each(function (Transaction $transaction) use ($order, $currencyCode, $decimalPlaces, &$captured, &$ambiguousNoIdentity): void {
                 $state = strtolower(trim((string) ($transaction->capture_state ?? '')));
                 if ($state !== '' && !in_array($state, self::SUCCESSFUL_CAPTURE_STATES, true)) {

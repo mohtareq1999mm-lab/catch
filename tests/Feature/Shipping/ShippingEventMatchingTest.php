@@ -6,6 +6,7 @@ namespace Tests\Feature\Shipping;
 
 use App\DTOs\Shipping\CarrierWebhookEvent;
 use App\Enums\Shipping\ProviderEventExceptionType;
+use App\Enums\Shipping\ShippingWebhookMatchStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingProviderEvent;
 use App\Models\Shipping\ShippingWebhookEvent;
@@ -90,7 +91,7 @@ class ShippingEventMatchingTest extends TestCase
         $row = app(ShippingWebhookInbox::class)->store($event);
 
         $this->assertSame($shipmentA->id, $row->shipment_id);
-        $this->assertSame('matched', $row->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::MATCHED, $row->match_status);
         $this->assertStringContainsString('provider shipment id', (string) $row->match_notes);
     }
 
@@ -112,7 +113,7 @@ class ShippingEventMatchingTest extends TestCase
         $row = app(ShippingWebhookInbox::class)->store($event);
 
         $this->assertNull($row->shipment_id);
-        $this->assertSame('ambiguous', $row->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::AMBIGUOUS, $row->match_status);
         $this->assertStringContainsString('conflicting provider shipment id', (string) $row->match_notes);
     }
 
@@ -149,7 +150,7 @@ class ShippingEventMatchingTest extends TestCase
         $row = app(ShippingWebhookInbox::class)->store($event);
 
         $this->assertNull($row->shipment_id);
-        $this->assertSame('ambiguous', $row->match_status ?? null);
+        $this->assertSame(ShippingWebhookMatchStatus::AMBIGUOUS, $row->match_status ?? null);
     }
 
     public function test_conflicting_awb_aliases_are_ambiguous_instead_of_silently_first_wins(): void
@@ -164,7 +165,7 @@ class ShippingEventMatchingTest extends TestCase
         $row = app(ShippingWebhookInbox::class)->store($event);
 
         $this->assertNull($row->shipment_id);
-        $this->assertSame('ambiguous', $row->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::AMBIGUOUS, $row->match_status);
         $this->assertStringContainsString('conflicting awb identity', (string) $row->match_notes);
     }
 
@@ -197,7 +198,7 @@ class ShippingEventMatchingTest extends TestCase
         );
 
         $this->assertSame($shipment->id, $corrected->shipment_id);
-        $this->assertSame('matched_manual', $corrected->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::MATCHED_MANUAL, $corrected->match_status);
         $this->assertStringContainsString('no unique awb/provider shipment id/order number match', (string) $corrected->match_notes);
         $this->assertStringContainsString('operator confirmed order number', (string) $corrected->match_notes);
         $this->assertSame($shipment->id, $processed->fresh()->shipment_id);
@@ -256,7 +257,7 @@ class ShippingEventMatchingTest extends TestCase
 
         $row->refresh();
         $this->assertNull($row->shipment_id);
-        $this->assertSame('unmatched', $row->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::UNMATCHED, $row->match_status);
         $this->assertSame(0, ShippingProviderEvent::query()->where('webhook_event_id', $row->id)->count());
     }
 
