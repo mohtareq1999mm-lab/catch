@@ -6,10 +6,15 @@ namespace App\Policies;
 
 use App\Models\Shipping\DeliveryRepresentative;
 use App\Models\Shipping\ShipmentAssignment;
+use App\Services\Shipping\RepresentativeAccessService;
 use Illuminate\Contracts\Auth\Authenticatable;
 
 class ShipmentAssignmentPolicy
 {
+    public function __construct(private readonly RepresentativeAccessService $access)
+    {
+    }
+
     // #164/#173: shipment_assignments is the authoritative representative
     // scope. Warehouse/staff checks are intentionally absent by design;
     // inactive assignments remain readable as attempt/POD history.
@@ -28,9 +33,6 @@ class ShipmentAssignmentPolicy
 
     private function representative(Authenticatable $user): ?DeliveryRepresentative
     {
-        return DeliveryRepresentative::query()
-            ->where('user_id', $user->getAuthIdentifier())
-            ->where('is_active', true)
-            ->first();
+        return $this->access->findActiveRepresentative($user);
     }
 }

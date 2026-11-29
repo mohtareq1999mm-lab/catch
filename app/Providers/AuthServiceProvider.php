@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Models\Shipping\DeliveryRepresentative;
 use App\Models\Shipping\ShipmentAssignment;
 use App\Models\Finance\FinanceAccessGrant;
+use App\Policies\DeliveryRepresentativePolicy;
 use App\Policies\ShipmentAssignmentPolicy;
 use App\Support\FinanceAccess;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
@@ -18,6 +20,7 @@ class AuthServiceProvider extends ServiceProvider
      */
     protected $policies = [
         \Marvel\Database\Models\Import::class => \App\Policies\ImportPolicy::class,
+        DeliveryRepresentative::class => DeliveryRepresentativePolicy::class,
         ShipmentAssignment::class => ShipmentAssignmentPolicy::class,
     ];
 

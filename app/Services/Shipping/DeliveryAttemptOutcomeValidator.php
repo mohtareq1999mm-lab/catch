@@ -24,13 +24,15 @@ final class DeliveryAttemptOutcomeValidator
     public function normalize(array $input): array
     {
         $result = DeliveryAttemptStatus::normalizeAttempt($input);
+        $status = $result['status'];
 
-        if ($result['error'] === 'reason_required') {
-            throw new DomainException('Delivery attempt outcome "other" requires a reason.');
+        if ($status === null || DeliveryAttemptStatus::tryFrom($status) === null) {
+            throw new DomainException('Invalid delivery attempt outcome.');
         }
 
-        if ($result['error'] !== null || $result['status'] === null) {
-            throw new DomainException('Invalid delivery attempt outcome.');
+        $case = DeliveryAttemptStatus::from($status);
+        if ($case->requiresReason() && $result['failure_reason'] === null) {
+            throw new DomainException('Delivery attempt outcome "other" requires a reason.');
         }
 
         return [

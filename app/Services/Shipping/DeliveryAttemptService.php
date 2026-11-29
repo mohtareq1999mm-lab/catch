@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services\Shipping;
 
-use App\Enums\Shipping\DeliveryAttemptStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\DeliveryRepresentative;
 use App\Models\Shipping\ShipmentAssignment;
 use App\Models\Shipping\ShipmentDeliveryAttempt;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -17,20 +15,6 @@ use Illuminate\Validation\ValidationException;
 
 class DeliveryAttemptService
 {
-    public function resolveRepresentative(Authenticatable $user): DeliveryRepresentative
-    {
-        $representative = DeliveryRepresentative::query()
-            ->where('user_id', $user->getAuthIdentifier())
-            ->where('is_active', true)
-            ->first();
-
-        if (!$representative) {
-            abort(403, __('shipping.delivery_attempt.representative_required'));
-        }
-
-        return $representative;
-    }
-
     public function findActiveOwnedAssignment(DeliveryRepresentative $representative, int $assignmentId): ShipmentAssignment
     {
         // #164/#173: shipment_assignments is the authoritative representative
@@ -43,17 +27,15 @@ class DeliveryAttemptService
             ->firstOrFail();
     }
 
+    /**
+     * @param array{status:string,failure_reason?:?string,attempted_at?:mixed,metadata?:?array} $data
+     */
     public function recordAttempt(int $representativeId, ShipmentAssignment $assignment, array $data): ShipmentDeliveryAttempt
     {
-        $normalized = DeliveryAttemptStatus::normalizeAttempt($data);
-        if ($normalized['error'] !== null) {
-            throw ValidationException::withMessages([
-                (string) $normalized['error_field'] => [__('shipping.delivery_attempt.' . $normalized['error'])],
-            ]);
-        }
-
-        $status = (string) $normalized['status'];
-        $reason = $normalized['failure_reason'];
+        // Taxonomy input is validated once by StoreDeliveryAttemptRequest. This
+        // service only enforces stateful write invariants under lock.
+        $status = (string) $data['status'];
+        $reason = $data['failure_reason'] ?? null;
         $maxAttempts = max(1, (int) config('shipping.delivery.max_attempts', 3));
 
         return DB::transaction(function () use ($representativeId, $assignment, $status, $reason, $maxAttempts, $data): ShipmentDeliveryAttempt {

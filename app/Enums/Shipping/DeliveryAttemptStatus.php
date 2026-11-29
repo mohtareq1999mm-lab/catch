@@ -25,43 +25,23 @@ enum DeliveryAttemptStatus: string
     }
 
     /**
-     * Canonical #164 normalization shared by request validation, the recording
-     * service, and #161 taxonomy integration.
+     * Pure taxonomy normalization: trim inputs, preserve invalid status text for
+     * FormRequest validation, and strip reasons that must not be persisted.
      *
      * @param array<string,mixed> $input
-     * @return array{status:?string,failure_reason:?string,error:?string,error_field:?string}
+     * @return array{status:?string,failure_reason:?string}
      */
     public static function normalizeAttempt(array $input): array
     {
         $rawStatus = is_string($input['status'] ?? null) ? trim($input['status']) : '';
         $status = self::tryFrom($rawStatus);
 
-        if ($status === null) {
-            return [
-                'status' => $rawStatus === '' ? null : $rawStatus,
-                'failure_reason' => null,
-                'error' => 'invalid_status',
-                'error_field' => 'status',
-            ];
-        }
-
         $rawReason = is_string($input['failure_reason'] ?? null) ? trim($input['failure_reason']) : null;
         $reason = ($rawReason === null || $rawReason === '') ? null : $rawReason;
 
-        if ($status->requiresReason() && $reason === null) {
-            return [
-                'status' => $status->value,
-                'failure_reason' => null,
-                'error' => 'reason_required',
-                'error_field' => 'failure_reason',
-            ];
-        }
-
         return [
-            'status' => $status->value,
-            'failure_reason' => $status === self::DELIVERED ? null : $reason,
-            'error' => null,
-            'error_field' => null,
+            'status' => $status?->value ?? ($rawStatus === '' ? null : $rawStatus),
+            'failure_reason' => $status === null || $status === self::DELIVERED ? null : $reason,
         ];
     }
 }

@@ -9,17 +9,11 @@ use Illuminate\Contracts\Auth\Authenticatable;
 
 class RepresentativeAccessService
 {
-    public function resolveActiveRepresentative(Authenticatable $user): DeliveryRepresentative
+    public function findActiveRepresentative(Authenticatable $user): ?DeliveryRepresentative
     {
-        $representative = DeliveryRepresentative::query()
+        return DeliveryRepresentative::query()
             ->where('user_id', $user->getAuthIdentifier())
             ->where('is_active', true)
             ->first();
-
-        if (!$representative) {
-            abort(403, __('shipping.representative_profile_required'));
-        }
-
-        return $representative;
     }
 }
