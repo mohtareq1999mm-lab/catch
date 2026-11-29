@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Shipment;
 
 use App\DTOs\Shipping\CarrierWebhookEvent;
+use App\Enums\Shipping\ShippingWebhookMatchStatus;
 use App\Enums\Shipping\ShippingWebhookStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingWebhookEvent as InboxRow;
@@ -57,7 +58,7 @@ final class ShippingWebhookInbox
                 'event_type' => $event->eventType,
                 'provider_shipment_ref' => $event->providerShipmentRef,
                 'shipment_id' => $match['shipment_id'],
-                'match_status' => $match['status'],
+                'match_status' => $match['status']->value,
                 'match_notes' => $match['notes'],
                 'redacted_payload' => $event->redactedPayload,
                 'raw_status' => $event->rawStatus,
@@ -72,7 +73,7 @@ final class ShippingWebhookInbox
     }
 
     /**
-     * @return array{shipment_id: ?int, status: string, notes: ?string}
+     * @return array{shipment_id: ?int, status: ShippingWebhookMatchStatus, notes: ?string}
      */
     private function resolveShipmentMatch(CarrierWebhookEvent $event): array
     {
@@ -80,25 +81,25 @@ final class ShippingWebhookInbox
 
         $awbCandidates = $this->identityCandidates($event->awb, $payload, self::AWB_KEYS);
         $awbMatch = $this->matchByCandidates($event, $awbCandidates, 'awb', 'tracking');
-        if ($awbMatch['status'] !== 'unresolved') {
+        if ($awbMatch['status'] !== ShippingWebhookMatchStatus::UNRESOLVED) {
             return $awbMatch;
         }
 
         $providerCandidates = $this->identityCandidates($event->providerShipmentRef, $payload, self::PROVIDER_ID_KEYS);
         $providerMatch = $this->matchByCandidates($event, $providerCandidates, 'provider shipment id', 'provider_ref');
-        if ($providerMatch['status'] !== 'unresolved') {
+        if ($providerMatch['status'] !== ShippingWebhookMatchStatus::UNRESOLVED) {
             return $providerMatch;
         }
 
         $trackingCandidates = $this->identityCandidates(null, $payload, self::TRACKING_FALLBACK_KEYS);
         $trackingMatch = $this->matchByCandidates($event, $trackingCandidates, 'tracking number', 'tracking');
-        if ($trackingMatch['status'] !== 'unresolved') {
+        if ($trackingMatch['status'] !== ShippingWebhookMatchStatus::UNRESOLVED) {
             return $trackingMatch;
         }
 
         $orderCandidates = $this->identityCandidates($event->orderNumber, $payload, self::ORDER_KEYS);
         $orderMatch = $this->matchByCandidates($event, $orderCandidates, 'order number', 'order');
-        if ($orderMatch['status'] !== 'unresolved') {
+        if ($orderMatch['status'] !== ShippingWebhookMatchStatus::UNRESOLVED) {
             return $orderMatch;
         }
 
@@ -109,11 +110,11 @@ final class ShippingWebhookInbox
                 ->where('provider_mode', $event->mode)
                 ->value('id');
             if ($uuidMatch !== null) {
-                return ['shipment_id' => (int) $uuidMatch, 'status' => 'matched_uuid', 'notes' => 'matched by shipment uuid'];
+                return ['shipment_id' => (int) $uuidMatch, 'status' => ShippingWebhookMatchStatus::MATCHED_UUID, 'notes' => 'matched by shipment uuid'];
             }
         }
 
-        return ['shipment_id' => null, 'status' => 'unmatched', 'notes' => 'no unique awb/provider shipment id/order number match'];
+        return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNMATCHED, 'notes' => 'no unique awb/provider shipment id/order number match'];
     }
 
     /**
@@ -144,15 +145,15 @@ final class ShippingWebhookInbox
 
     /**
      * @param list<string> $values
-     * @return array{shipment_id: ?int, status: string, notes: ?string}
+     * @return array{shipment_id: ?int, status: ShippingWebhookMatchStatus, notes: ?string}
      */
     private function matchByCandidates(CarrierWebhookEvent $event, array $values, string $label, string $strategy): array
     {
         if (count($values) > 1) {
-            return ['shipment_id' => null, 'status' => 'ambiguous', 'notes' => "conflicting {$label} identity"];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::AMBIGUOUS, 'notes' => "conflicting {$label} identity"];
         }
         if ($values === []) {
-            return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
         }
 
         return $strategy === 'order'
@@ -162,12 +163,12 @@ final class ShippingWebhookInbox
                 : $this->matchByTrackingNumber($event, $values[0], $label));
     }
 
-    /** @return array{shipment_id: ?int, status: string, notes: ?string} */
+    /** @return array{shipment_id: ?int, status: ShippingWebhookMatchStatus, notes: ?string} */
     private function matchByProviderShipmentId(CarrierWebhookEvent $event, ?string $value, string $label): array
     {
         $value = $this->normalize($value);
         if ($value === null) {
-            return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
         }
 
         $ids = Shipment::query()
@@ -179,21 +180,21 @@ final class ShippingWebhookInbox
             ->all();
 
         if (count($ids) === 1) {
-            return ['shipment_id' => (int) $ids[0], 'status' => 'matched', 'notes' => "matched by {$label}"];
+            return ['shipment_id' => (int) $ids[0], 'status' => ShippingWebhookMatchStatus::MATCHED, 'notes' => "matched by {$label}"];
         }
         if (count($ids) > 1) {
-            return ['shipment_id' => null, 'status' => 'ambiguous', 'notes' => "ambiguous {$label} match"];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::AMBIGUOUS, 'notes' => "ambiguous {$label} match"];
         }
 
-        return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+        return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
     }
 
-    /** @return array{shipment_id: ?int, status: string, notes: ?string} */
+    /** @return array{shipment_id: ?int, status: ShippingWebhookMatchStatus, notes: ?string} */
     private function matchByTrackingNumber(CarrierWebhookEvent $event, ?string $value, string $label): array
     {
         $value = $this->normalize($value);
         if ($value === null) {
-            return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
         }
 
         $ids = Shipment::query()
@@ -205,21 +206,21 @@ final class ShippingWebhookInbox
             ->all();
 
         if (count($ids) === 1) {
-            return ['shipment_id' => (int) $ids[0], 'status' => 'matched', 'notes' => "matched by {$label}"];
+            return ['shipment_id' => (int) $ids[0], 'status' => ShippingWebhookMatchStatus::MATCHED, 'notes' => "matched by {$label}"];
         }
         if (count($ids) > 1) {
-            return ['shipment_id' => null, 'status' => 'ambiguous', 'notes' => "ambiguous {$label} match"];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::AMBIGUOUS, 'notes' => "ambiguous {$label} match"];
         }
 
-        return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+        return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
     }
 
-    /** @return array{shipment_id: ?int, status: string, notes: ?string} */
+    /** @return array{shipment_id: ?int, status: ShippingWebhookMatchStatus, notes: ?string} */
     private function matchByOrderNumber(CarrierWebhookEvent $event, ?string $value): array
     {
         $value = $this->normalize($value);
         if ($value === null) {
-            return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
         }
 
         $ids = Shipment::query()
@@ -233,13 +234,13 @@ final class ShippingWebhookInbox
             ->all();
 
         if (count($ids) === 1) {
-            return ['shipment_id' => (int) $ids[0], 'status' => 'matched', 'notes' => 'matched by unique order number'];
+            return ['shipment_id' => (int) $ids[0], 'status' => ShippingWebhookMatchStatus::MATCHED, 'notes' => 'matched by unique order number'];
         }
         if (count($ids) > 1) {
-            return ['shipment_id' => null, 'status' => 'ambiguous', 'notes' => 'ambiguous order number match'];
+            return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::AMBIGUOUS, 'notes' => 'ambiguous order number match'];
         }
 
-        return ['shipment_id' => null, 'status' => 'unresolved', 'notes' => null];
+        return ['shipment_id' => null, 'status' => ShippingWebhookMatchStatus::UNRESOLVED, 'notes' => null];
     }
 
     private function normalize(?string $value): ?string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Shipping;
 
+use App\Enums\Shipping\ShippingWebhookMatchStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingWebhookEvent;
 use Illuminate\Cache\RateLimiter;
@@ -116,7 +117,7 @@ class ShippingWebhookInboxTest extends TestCase
 
         $event = ShippingWebhookEvent::where('event_key', 'evt_awb_e2e_161')->firstOrFail();
         $this->assertSame($shipment->id, $event->shipment_id);
-        $this->assertSame('matched', $event->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::MATCHED, $event->match_status);
         $this->assertSame('matched by awb', $event->match_notes);
         $this->assertSame('AWB-E2E-161', $event->redacted_payload['awb'] ?? null);
         $this->assertStringNotContainsString(self::SECRET, json_encode($event->redacted_payload, JSON_THROW_ON_ERROR));
@@ -138,7 +139,7 @@ class ShippingWebhookInboxTest extends TestCase
 
         $event = ShippingWebhookEvent::where('event_key', 'evt_order_e2e_161')->firstOrFail();
         $this->assertSame($shipment->id, $event->shipment_id);
-        $this->assertSame('matched', $event->match_status);
+        $this->assertSame(ShippingWebhookMatchStatus::MATCHED, $event->match_status);
         $this->assertSame('matched by unique order number', $event->match_notes);
         $this->assertSame('ORD-E2E-161', $event->redacted_payload['order_number'] ?? null);
         $this->assertStringNotContainsString(self::SECRET, json_encode($event->redacted_payload, JSON_THROW_ON_ERROR));

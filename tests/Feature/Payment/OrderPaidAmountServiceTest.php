@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Marvel\Database\Models\Order;
 use Marvel\Database\Models\Refund;
+use Marvel\Database\Models\Transaction;
 use Tests\Feature\Currency\CurrencyTestCase;
 
 class OrderPaidAmountServiceTest extends CurrencyTestCase
@@ -92,9 +93,9 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
         $this->assertSame(6000, $amount->collectibleMinor);
     }
 
-    private function capture(Order $order, float $amount, array $gatewayResponse = [], array $overrides = []): void
+    private function capture(Order $order, float $amount, array $gatewayResponse = [], array $overrides = []): Transaction
     {
-        $order->transactions()->create(array_merge([
+        return $order->transactions()->create(array_merge([
             'user_id' => $order->user_id,
             'payment_method' => 'myfatoorah',
             'status' => 'paid',
@@ -203,7 +204,7 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
         $this->assertSame(7000, $amount->collectibleMinor);
     }
 
-    public function test_distinct_legitimate_captures_are_summed(): void
+    public function test_latest_qualifying_capture_is_authoritative_over_older_distinct_captures(): void
     {
         $this->usd();
         $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
@@ -213,9 +214,32 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
         $amount = app(OrderPaidAmountService::class)->forOrder($order);
 
-        $this->assertSame(5000, $amount->capturedMinor);
+        $this->assertSame(3000, $amount->capturedMinor);
         $this->assertSame(0, $amount->refundedMinor);
-        $this->assertSame(5000, $amount->collectibleMinor);
+        $this->assertSame(7000, $amount->collectibleMinor);
+    }
+
+    public function test_latest_qualifying_capture_follows_payment_completion_recency(): void
+    {
+        $this->usd();
+        $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
+
+        $laterTimestamp = $this->capture($order, 20, [], ['gateway_transaction_id' => 'capture-later']);
+        $earlierTimestamp = $this->capture($order, 30, [], ['gateway_transaction_id' => 'capture-earlier']);
+
+        DB::table('transactions')->where('id', $laterTimestamp->id)->update([
+            'created_at' => now()->addMinute()->toDateTimeString(),
+            'updated_at' => now()->addMinute()->toDateTimeString(),
+        ]);
+        DB::table('transactions')->where('id', $earlierTimestamp->id)->update([
+            'created_at' => now()->toDateTimeString(),
+            'updated_at' => now()->toDateTimeString(),
+        ]);
+
+        $amount = app(OrderPaidAmountService::class)->forOrder($order);
+
+        $this->assertSame(2000, $amount->capturedMinor);
+        $this->assertSame(8000, $amount->collectibleMinor);
     }
 
     public function test_duplicate_capture_identity_with_conflicting_amount_fails_closed(): void
@@ -246,7 +270,7 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
         app(OrderPaidAmountService::class)->forOrder($order);
     }
 
-    public function test_distinct_legitimate_captures_with_stable_distinct_identities_still_sum(): void
+    public function test_latest_qualifying_capture_wins_across_stable_distinct_identities(): void
     {
         $this->usd();
         $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
@@ -256,8 +280,8 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
         $amount = app(OrderPaidAmountService::class)->forOrder($order);
 
-        $this->assertSame(5000, $amount->capturedMinor);
-        $this->assertSame(5000, $amount->collectibleMinor);
+        $this->assertSame(3000, $amount->capturedMinor);
+        $this->assertSame(7000, $amount->collectibleMinor);
     }
 
     public function test_approval_records_alone_never_reduce_the_captured_amount(): void
@@ -840,7 +864,7 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
         app(OrderPaidAmountService::class)->forOrder($order);
     }
 
-    public function test_it_sums_distinct_qualifying_captured_transactions_and_reads_without_mutating_evidence(): void
+    public function test_it_uses_latest_qualifying_capture_and_reads_without_mutating_evidence(): void
     {
         $this->usd();
         $order = $this->order(['payment_status' => Order::PAYMENT_STATUS_SUCCESS]);
@@ -857,9 +881,9 @@ class OrderPaidAmountServiceTest extends CurrencyTestCase
 
         $amount = app(OrderPaidAmountService::class)->forOrder($order);
 
-        $this->assertSame(5000, $amount->capturedMinor);
+        $this->assertSame(3000, $amount->capturedMinor);
         $this->assertSame(1000, $amount->refundedMinor);
-        $this->assertSame(6000, $amount->collectibleMinor);
+        $this->assertSame(8000, $amount->collectibleMinor);
 
         foreach ($tables as $table) {
             $after = DB::table($table)->orderBy('id')->get()->map(fn ($row) => (array) $row)->all();

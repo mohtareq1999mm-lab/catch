@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services\Shipment;
 
+use App\Enums\Shipping\ShippingWebhookMatchStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingProviderEvent;
 use App\Models\Shipping\ShippingWebhookEvent;
@@ -25,8 +26,6 @@ use Illuminate\Support\Facades\DB;
  */
 final class ShippingWebhookMatchCorrectionService
 {
-    private const CORRECTABLE_STATUSES = ['unmatched', 'ambiguous'];
-
     public function __construct(
         private readonly WarehouseAccess $warehouseAccess,
         private readonly ShippingProviderEventProcessor $processor,
@@ -48,7 +47,7 @@ final class ShippingWebhookMatchCorrectionService
             throw new AuthorizationException('Authenticated actor required.');
         }
 
-        if (!in_array((string) $webhook->match_status, self::CORRECTABLE_STATUSES, true)) {
+        if (!$webhook->match_status?->isCorrectable()) {
             throw new DomainException('Only unresolved webhook matches can be corrected.');
         }
 
@@ -81,7 +80,7 @@ final class ShippingWebhookMatchCorrectionService
                 throw new DomainException('Webhook provider does not match the target shipment provider.');
             }
 
-            if (!in_array((string) $row->match_status, self::CORRECTABLE_STATUSES, true)) {
+            if (!$row->match_status?->isCorrectable()) {
                 throw new DomainException('Only unresolved webhook matches can be corrected.');
             }
 
@@ -89,7 +88,7 @@ final class ShippingWebhookMatchCorrectionService
             $existing = trim((string) $row->match_notes);
             $row->forceFill([
                 'shipment_id' => $target->id,
-                'match_status' => 'matched_manual',
+                'match_status' => ShippingWebhookMatchStatus::MATCHED_MANUAL->value,
                 'match_notes' => $existing === '' ? $line : $existing."\n".$line,
             ])->save();
 
