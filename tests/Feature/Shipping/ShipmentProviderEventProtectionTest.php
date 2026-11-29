@@ -97,6 +97,93 @@ class ShipmentProviderEventProtectionTest extends TestCase
         $this->assertSame(0, ShippingProviderEvent::whereNotNull('applied_at')->count());
     }
 
+    /**
+     * #239: ordering identity is a numeric tuple [occurred, received, id].
+     * A same-second event with a larger id than the already-applied event
+     * (here: 10 vs the explicit seed id 9) must not be misclassified by
+     * lexicographic key comparison (":9" > ":10" as strings).
+     */
+    public function test_same_second_event_with_larger_id_is_not_out_of_order(): void
+    {
+        $shipment = $this->createShipment(ShipmentStatus::PENDING->value);
+        $sameSecond = now();
+
+        // Seed an already-applied event with a one-digit id in the same second.
+        $seedWebhook = $this->createInboxRow($shipment, 'label_created', 'evt_seed_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond);
+        $this->createAppliedProviderEvent($seedWebhook->id, $shipment->id, $sameSecond, 9);
+
+        $newer = $this->createInboxRow($shipment, 'label_created', 'evt_same_second_larger_id_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond);
+
+        $event = $this->processor()->process($newer);
+
+        // Larger id (auto-increment jumped past the seeded id 9), same second.
+        $this->assertGreaterThan(9, $event->id);
+        // The stored string ordering_key stays the evidence format for the
+        // future inbox drain worker (occurred:received:<webhook inbox id>);
+        // it is written, not compared.
+        $this->assertSame(
+            $sameSecond->getTimestamp().':'.$sameSecond->getTimestamp().':'.$newer->id,
+            (string) $event->ordering_key,
+        );
+        $this->assertNotNull($event->applied_at);
+        $this->assertNull($event->exception_classification);
+        $this->assertSame(ShipmentStatus::LABEL_CREATED->value, $shipment->fresh()->status);
+        $this->assertSame(0, ShipmentException::where('provider_event_id', $event->id)->count());
+    }
+
+    /**
+     * #239: the reverse ordering direction. An event older than the
+     * already-applied one must be retained as OUT_OF_ORDER_EVENT even when
+     * its id is larger: the occurred_at component is compared first, before
+     * the id. (Same-second smaller ids cannot occur through the processor
+     * because provider event ids are auto-increment; the tuple contract is
+     * pinned here through the occurred_at dimension.)
+     */
+    public function test_older_occurred_event_with_larger_id_is_out_of_order(): void
+    {
+        $shipment = $this->createShipment(ShipmentStatus::PENDING->value);
+        $later = now();
+        $earlier = $later->copy()->subSecond();
+
+        $seedWebhook = $this->createInboxRow($shipment, 'picked_up', 'evt_seed_reverse_239', 'test_carrier', 'sandbox', $later, $later);
+        $this->createAppliedProviderEvent($seedWebhook->id, $shipment->id, $later, 9);
+
+        $older = $this->createInboxRow($shipment, 'label_created', 'evt_older_occurred_239', 'test_carrier', 'sandbox', $earlier, $earlier);
+
+        $event = $this->processor()->process($older);
+
+        $this->assertGreaterThan(9, $event->id);
+        $this->assertNull($event->applied_at);
+        $this->assertSame(ProviderEventExceptionType::OUT_OF_ORDER_EVENT->value, $event->exception_classification);
+        $this->assertSame(ShipmentStatus::PENDING->value, $shipment->fresh()->status);
+        $this->assertSame(1, ShipmentException::where('provider_event_id', $event->id)->count());
+    }
+
+    /**
+     * #239 review: the canonical tie-breaker is the webhook-inbox id written
+     * into `ordering_key`, not the provider-event row id. Seed an applied event
+     * with a high inbox id but a low provider-event id; the newer inbox row has
+     * a low inbox id but a higher provider-event id. Only the canonical id
+     * classifies it as out of order.
+     */
+    public function test_ordering_tie_breaker_uses_webhook_inbox_id(): void
+    {
+        $shipment = $this->createShipment(ShipmentStatus::PENDING->value);
+        $sameSecond = now();
+
+        $newer = $this->createInboxRow($shipment, 'label_created', 'evt_tie_break_new_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond);
+        $seedWebhook = $this->createInboxRow($shipment, 'label_created', 'evt_tie_break_seed_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond, 100);
+        $this->createAppliedProviderEvent($seedWebhook->id, $shipment->id, $sameSecond, 9);
+
+        $event = $this->processor()->process($newer);
+
+        $this->assertGreaterThan(9, $event->id);
+        $this->assertLessThan($seedWebhook->id, $event->webhook_event_id);
+        $this->assertNull($event->applied_at);
+        $this->assertSame(ProviderEventExceptionType::OUT_OF_ORDER_EVENT->value, $event->exception_classification);
+        $this->assertSame(1, ShipmentException::where('provider_event_id', $event->id)->count());
+    }
+
     private function processor(): ShippingProviderEventProcessor
     {
         return app(ShippingProviderEventProcessor::class);
@@ -148,8 +235,9 @@ class ShipmentProviderEventProtectionTest extends TestCase
         string $mode = 'sandbox',
         $occurredAt = null,
         $receivedAt = null,
+        ?int $id = null,
     ): ShippingWebhookEvent {
-        return ShippingWebhookEvent::create([
+        $attributes = [
             'provider_code' => $providerCode,
             'mode' => $mode,
             'account_code' => 'test-account',
@@ -166,6 +254,42 @@ class ShipmentProviderEventProtectionTest extends TestCase
             'status' => 'received',
             'received_at' => $receivedAt ?? now(),
             'occurred_at' => $occurredAt ?? now(),
+        ];
+        if ($id !== null) {
+            $attributes['id'] = $id;
+        }
+
+        return ShippingWebhookEvent::create($attributes);
+    }
+
+    /**
+     * Seed an already-applied provider event with an explicit id so the next
+     * processor-created row jumps the digit-count boundary (9 -> 10).
+     */
+    private function createAppliedProviderEvent(
+        int $webhookEventId,
+        int $shipmentId,
+        $at,
+        int $id,
+    ): void {
+        DB::table('shipping_provider_events')->insert([
+            'id' => $id,
+            'webhook_event_id' => $webhookEventId,
+            'shipment_id' => $shipmentId,
+            'provider_code' => 'test_carrier',
+            'mode' => 'sandbox',
+            'account_code' => 'test-account',
+            'provider_event_key' => 'evt_seed_239_'.$id,
+            'raw_status' => 'label_created',
+            'mapping_version' => '7',
+            'mapped_status' => 'label_created',
+            'payload_reference' => 'shipping_webhook_event:'.$webhookEventId,
+            'payload_hash' => hash('sha256', 'seed-239-'.$id),
+            'applied_at' => $at,
+            'occurred_at' => $at,
+            'received_at' => $at,
+            'created_at' => $at,
+            'updated_at' => $at,
         ]);
     }
 }

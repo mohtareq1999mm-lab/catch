@@ -346,18 +346,24 @@ final class ShippingProviderEventProcessor
         $latestApplied = ShippingProviderEvent::query()
             ->where('shipment_id', $event->shipment_id)
             ->whereNotNull('applied_at')
-            ->where('id', '!=', $event->id)
+            ->where('webhook_event_id', '!=', $event->webhook_event_id)
             ->orderByDesc('occurred_at')
             ->orderByDesc('received_at')
-            ->orderByDesc('id')
+            ->orderByDesc('webhook_event_id')
             ->first();
 
-        $currentKey = $this->orderingKeyFromEvent($event);
+        $currentKey = $this->orderingTupleFromEvent($event);
 
         if ($latestApplied !== null) {
-            $latestKey = $this->orderingKeyFromEvent($latestApplied);
+            $latestKey = $this->orderingTupleFromEvent($latestApplied);
 
-            return $currentKey < $latestKey ? ProviderEventExceptionType::OUT_OF_ORDER_EVENT : null;
+            // #239: numeric tuple comparison. Lexicographic string keys
+            // misorder same-second events whose webhook-inbox ids differ in
+            // digit count (":9" > ":100"), wrongly classifying newer events
+            // as OUT_OF_ORDER_EVENT.
+            return $this->orderingTupleLessThan($currentKey, $latestKey)
+                ? ProviderEventExceptionType::OUT_OF_ORDER_EVENT
+                : null;
         }
 
         $latestTimeline = \App\Models\OrderTrackingEvent::query()
@@ -369,16 +375,16 @@ final class ShippingProviderEventProcessor
             ->first();
 
         if ($latestTimeline?->event_timestamp !== null) {
-            $timelineKey = $latestTimeline->event_timestamp->getTimestamp().':'.$latestTimeline->event_timestamp->getTimestamp().':0';
-            if ($currentKey < $timelineKey) {
+            $timelineKey = $this->baselineTuple($latestTimeline->event_timestamp->getTimestamp());
+            if ($this->orderingTupleLessThan($currentKey, $timelineKey)) {
                 return ProviderEventExceptionType::OUT_OF_ORDER_EVENT;
             }
         }
 
         $baseline = $shipment->updated_at ?? $shipment->created_at;
         if ($baseline !== null) {
-            $baselineKey = $baseline->getTimestamp().':'.$baseline->getTimestamp().':0';
-            if ($currentKey < $baselineKey) {
+            $baselineKey = $this->baselineTuple($baseline->getTimestamp());
+            if ($this->orderingTupleLessThan($currentKey, $baselineKey)) {
                 return ProviderEventExceptionType::OUT_OF_ORDER_EVENT;
             }
         }
@@ -390,11 +396,41 @@ final class ShippingProviderEventProcessor
         return null;
     }
 
-    private function orderingKeyFromEvent(ShippingProviderEvent $event): string
+    /**
+     * #239: ordering identity as a numeric tuple
+     * [occurred, received, webhook_inbox_id]. The id component is the inbox
+     * id written into `ordering_key`, not the provider-event row id, so the
+     * future inbox drain worker compares the same canonical identity.
+     * Comparisons are numeric so same-second events with different id digit
+     * counts order correctly.
+     *
+     * @return array{0:int,1:int,2:int}
+     */
+    private function orderingTupleFromEvent(ShippingProviderEvent $event): array
     {
-        $occurred = $event->occurred_at?->getTimestamp() ?? 0;
-        $received = $event->received_at?->getTimestamp() ?? 0;
-        return $occurred.':'.$received.':'.$event->id;
+        return [
+            $event->occurred_at?->getTimestamp() ?? 0,
+            $event->received_at?->getTimestamp() ?? 0,
+            (int) $event->webhook_event_id,
+        ];
+    }
+
+    /** @return array{0:int,1:int,2:int} */
+    private function baselineTuple(int $timestamp): array
+    {
+        return [$timestamp, $timestamp, 0];
+    }
+
+    /**
+     * Element-wise numeric tuple comparison; true when $a orders strictly
+     * before $b.
+     *
+     * @param array{0:int,1:int,2:int} $a
+     * @param array{0:int,1:int,2:int} $b
+     */
+    private function orderingTupleLessThan(array $a, array $b): bool
+    {
+        return ([$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]) === -1;
     }
 
     private function withModeMismatchNote(string $notes, ?string $modeMismatch): string

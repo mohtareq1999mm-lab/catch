@@ -39,6 +39,11 @@ class ShippingInternalEventInboxExclusionTest extends TestCase
         config([
             'shipping.providers.internal.mode' => 'internal',
             'shipping.providers.internal.modes.internal.enabled' => true,
+            // Tests run with a direct REMOTE_ADDR; trust the loopback so the
+            // fail-closed limiter (#153) allows the delivery through and this
+            // test exercises the #160 internal-provider exclusion, not the
+            // limiter boundary.
+            'shipping.webhook_rate_limit.trusted_proxies' => ['127.0.0.1'],
         ]);
 
         $payload = [

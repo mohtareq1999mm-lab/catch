@@ -13,6 +13,7 @@ return [
     'webhook_invalid_payload' => 'بيانات إشعار الشحن غير صالحة.',
     'webhook_rate_limited' => 'تم تجاوز عدد إشعارات الشحن المسموح بها. يُرجى المحاولة لاحقاً.',
     'webhook_unavailable' => 'التحقق من إشعار الشحن غير متاح حالياً.',
+    'representative_profile_required' => 'يلزم وجود ملف ممثل توصيل نشط.',
     'delivery_attempt' => [
         'representative_required' => 'يلزم ملف ممثل توصيل نشط.',
         'invalid_status' => 'حالة محاولة التوصيل غير صالحة.',

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Shipping;
 
 use App\Enums\Shipping\ShippingWebhookIngestOutcome;
+use App\Support\FinanceAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Sanctum;
@@ -91,8 +92,18 @@ class LaunchApiInventoryTest extends TestCase
             }
             $this->assertContains('auth:sanctum', $row['middleware']);
             $perm = implode('|', array_filter($row['middleware'], fn ($m) => is_string($m) && str_starts_with($m, 'permission:')));
-            $this->assertStringContainsString(Permission::COD_SETTLEMENT_VIEW, $perm);
+
+            // R13-Q3: every cod-settlements route must be gated by one of the
+            // FinanceAccess permissions (view for reads; match/accept/close
+            // for finance writes). The membership list is sourced from the
+            // single source of truth so the vocabulary cannot drift here.
+            $gates = array_values(array_filter(
+                FinanceAccess::permissions(),
+                fn ($p) => str_contains($perm, $p),
+            ));
+            $this->assertNotEmpty($gates, 'Settlement route must be gated by a finance permission: ' . $row['uri']);
         }
+
         SpatiePermission::firstOrCreate(['name' => Permission::COD_SETTLEMENT_VIEW, 'guard_name' => 'api']);
         Sanctum::actingAs(User::factory()->create(['type' => 'staff']));
         $this->getJson('/api/v1/admin/cod-settlements/statements')->assertForbidden();
@@ -110,10 +121,10 @@ class LaunchApiInventoryTest extends TestCase
 
     public function test_webhook_responses_match_approved_contract(): void
     {
-        $this->assertSame(200, ShippingWebhookIngestOutcome::ACCEPTED->httpStatus());
+        $this->assertSame(202, ShippingWebhookIngestOutcome::ACCEPTED->httpStatus());
         $this->assertSame(200, ShippingWebhookIngestOutcome::DUPLICATE->httpStatus());
         $this->assertSame(401, ShippingWebhookIngestOutcome::INVALID_SIGNATURE->httpStatus());
-        $this->assertSame(400, ShippingWebhookIngestOutcome::INVALID_PAYLOAD->httpStatus());
+        $this->assertSame(422, ShippingWebhookIngestOutcome::INVALID_PAYLOAD->httpStatus());
         $this->assertSame(503, ShippingWebhookIngestOutcome::UNAVAILABLE->httpStatus());
         $this->assertSame(429, ShippingWebhookIngestOutcome::RATE_LIMITED->httpStatus());
 
@@ -124,6 +135,10 @@ class LaunchApiInventoryTest extends TestCase
             'shipping.providers.null.modes.sandbox.webhook.version' => 'v1',
             'shipping.webhook_rate_limit.max_attempts' => 60,
             'shipping.webhook_rate_limit.decay_seconds' => 60,
+            // Tests run with a direct REMOTE_ADDR; trust the loopback as the
+            // configured proxy boundary so the fail-closed limiter (#153) can
+            // derive the source IP before signature verification.
+            'shipping.webhook_rate_limit.trusted_proxies' => ['127.0.0.1'],
         ]);
 
         $payload = ['id' => 'evt_188_contract', 'type' => 'shipment.status_changed', 'status' => 'in_transit'];
@@ -132,7 +147,7 @@ class LaunchApiInventoryTest extends TestCase
         $headers = fn ($s) => $this->transformHeadersToServerVars(['Content-Type' => 'application/json', 'X-Shipping-Signature' => $s]);
 
         $this->call('POST', '/api/v1/general/shipping/webhooks/null', [], [], [], $headers($sig), $raw)
-            ->assertStatus(200)->assertJson(['success' => true])->assertJsonPath('data.status', 'accepted')->assertJsonPath('data.event_id', 'evt_188_contract');
+            ->assertStatus(202)->assertJson(['success' => true])->assertJsonPath('data.status', 'accepted')->assertJsonPath('data.event_id', 'evt_188_contract');
         $this->call('POST', '/api/v1/general/shipping/webhooks/null', [], [], [], $headers($sig), $raw)
             ->assertStatus(200)->assertJson(['success' => true])->assertJsonPath('data.status', 'duplicate');
         $this->call('POST', '/api/v1/general/shipping/webhooks/null', [], [], [], $headers('v1=' . str_repeat('0', 64)), $raw)

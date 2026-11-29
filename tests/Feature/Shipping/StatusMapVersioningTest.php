@@ -36,6 +36,14 @@ class StatusMapVersioningTest extends TestCase
                 'service_level' => 'standard',
                 'channels' => ['web'],
                 'geographies' => ['EG'],
+                // #175: every external provider must declare its polling
+                // capability; assignment fails closed without it.
+                'polling' => [
+                    'supported' => false,
+                    'cursor_type' => null,
+                    'pagination' => null,
+                    'overlap_window_seconds' => 0,
+                ],
                 'modes' => [
                     'sandbox' => [
                         'enabled' => true,

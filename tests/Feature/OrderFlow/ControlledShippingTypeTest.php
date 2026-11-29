@@ -98,7 +98,10 @@ class ControlledShippingTypeTest extends TestCase
             $this->admin->assignRole($role);
         }
         if (Schema::hasTable('permissions')) {
-            foreach (['update-order-status', 'view-orders', 'view-order'] as $name) {
+            // order-flows.create gates the admin flow-creation route; without
+            // it the permission middleware rejects before validation can
+            // produce the 422 vocabulary rejection this test asserts.
+            foreach (['update-order-status', 'view-orders', 'view-order', 'order-flows.create'] as $name) {
                 $perm = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => $name, 'guard_name' => 'api']);
                 $this->admin->givePermissionTo($perm);
             }
