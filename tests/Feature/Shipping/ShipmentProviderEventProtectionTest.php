@@ -159,6 +159,31 @@ class ShipmentProviderEventProtectionTest extends TestCase
         $this->assertSame(1, ShipmentException::where('provider_event_id', $event->id)->count());
     }
 
+    /**
+     * #239 review: the canonical tie-breaker is the webhook-inbox id written
+     * into `ordering_key`, not the provider-event row id. Seed an applied event
+     * with a high inbox id but a low provider-event id; the newer inbox row has
+     * a low inbox id but a higher provider-event id. Only the canonical id
+     * classifies it as out of order.
+     */
+    public function test_ordering_tie_breaker_uses_webhook_inbox_id(): void
+    {
+        $shipment = $this->createShipment(ShipmentStatus::PENDING->value);
+        $sameSecond = now();
+
+        $newer = $this->createInboxRow($shipment, 'label_created', 'evt_tie_break_new_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond);
+        $seedWebhook = $this->createInboxRow($shipment, 'label_created', 'evt_tie_break_seed_239', 'test_carrier', 'sandbox', $sameSecond, $sameSecond, 100);
+        $this->createAppliedProviderEvent($seedWebhook->id, $shipment->id, $sameSecond, 9);
+
+        $event = $this->processor()->process($newer);
+
+        $this->assertGreaterThan(9, $event->id);
+        $this->assertLessThan($seedWebhook->id, $event->webhook_event_id);
+        $this->assertNull($event->applied_at);
+        $this->assertSame(ProviderEventExceptionType::OUT_OF_ORDER_EVENT->value, $event->exception_classification);
+        $this->assertSame(1, ShipmentException::where('provider_event_id', $event->id)->count());
+    }
+
     private function processor(): ShippingProviderEventProcessor
     {
         return app(ShippingProviderEventProcessor::class);
@@ -210,8 +235,9 @@ class ShipmentProviderEventProtectionTest extends TestCase
         string $mode = 'sandbox',
         $occurredAt = null,
         $receivedAt = null,
+        ?int $id = null,
     ): ShippingWebhookEvent {
-        return ShippingWebhookEvent::create([
+        $attributes = [
             'provider_code' => $providerCode,
             'mode' => $mode,
             'account_code' => 'test-account',
@@ -228,7 +254,12 @@ class ShipmentProviderEventProtectionTest extends TestCase
             'status' => 'received',
             'received_at' => $receivedAt ?? now(),
             'occurred_at' => $occurredAt ?? now(),
-        ]);
+        ];
+        if ($id !== null) {
+            $attributes['id'] = $id;
+        }
+
+        return ShippingWebhookEvent::create($attributes);
     }
 
     /**

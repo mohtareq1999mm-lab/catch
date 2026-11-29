@@ -346,10 +346,10 @@ final class ShippingProviderEventProcessor
         $latestApplied = ShippingProviderEvent::query()
             ->where('shipment_id', $event->shipment_id)
             ->whereNotNull('applied_at')
-            ->where('id', '!=', $event->id)
+            ->where('webhook_event_id', '!=', $event->webhook_event_id)
             ->orderByDesc('occurred_at')
             ->orderByDesc('received_at')
-            ->orderByDesc('id')
+            ->orderByDesc('webhook_event_id')
             ->first();
 
         $currentKey = $this->orderingTupleFromEvent($event);
@@ -358,9 +358,9 @@ final class ShippingProviderEventProcessor
             $latestKey = $this->orderingTupleFromEvent($latestApplied);
 
             // #239: numeric tuple comparison. Lexicographic string keys
-            // misorder same-second events whose ids differ in digit count
-            // (":9" > ":100"), wrongly classifying newer events as
-            // OUT_OF_ORDER_EVENT.
+            // misorder same-second events whose webhook-inbox ids differ in
+            // digit count (":9" > ":100"), wrongly classifying newer events
+            // as OUT_OF_ORDER_EVENT.
             return $this->orderingTupleLessThan($currentKey, $latestKey)
                 ? ProviderEventExceptionType::OUT_OF_ORDER_EVENT
                 : null;
@@ -397,10 +397,12 @@ final class ShippingProviderEventProcessor
     }
 
     /**
-     * #239: ordering identity as a numeric tuple [occurred, received, id].
-     * The string `ordering_key` column remains the stored evidence format for
-     * the future inbox drain worker; comparisons must be numeric so
-     * same-second events with different id digit counts order correctly.
+     * #239: ordering identity as a numeric tuple
+     * [occurred, received, webhook_inbox_id]. The id component is the inbox
+     * id written into `ordering_key`, not the provider-event row id, so the
+     * future inbox drain worker compares the same canonical identity.
+     * Comparisons are numeric so same-second events with different id digit
+     * counts order correctly.
      *
      * @return array{0:int,1:int,2:int}
      */
@@ -409,7 +411,7 @@ final class ShippingProviderEventProcessor
         return [
             $event->occurred_at?->getTimestamp() ?? 0,
             $event->received_at?->getTimestamp() ?? 0,
-            (int) $event->id,
+            (int) $event->webhook_event_id,
         ];
     }
 
