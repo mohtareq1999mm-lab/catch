@@ -155,6 +155,15 @@ final class RecipientContactNormalizerTest extends TestCase
         $this->assertStringNotContainsString('201012345678', $phone['fingerprint_hash']);
     }
 
+    public function test_new_fingerprint_uses_the_configured_current_key_version(): void
+    {
+        $this->config->set('recipient_identity.key_version', 'v3');
+
+        $fingerprint = $this->normalizer()->fingerprintEmail('user@example.com');
+
+        $this->assertSame('v3', $fingerprint['key_version']);
+    }
+
     public function test_custom_key_version_is_preserved(): void
     {
         $normalizer = $this->normalizer();

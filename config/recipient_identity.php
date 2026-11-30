@@ -18,6 +18,13 @@ return [
     'key_version' => env('RECIPIENT_IDENTITY_KEY_VERSION', 'v1'),
 
     /*
+     * #170: non-destructive policy metadata for the cross-version dedupe
+     * window. No command, job, listener, or observer reads this value to prune
+     * aliases; deleting fingerprints requires a separate approved decision.
+     */
+    'fingerprint_retention_days' => max(1, (int) env('RECIPIENT_IDENTITY_FINGERPRINT_RETENTION_DAYS', 365)),
+
+    /*
      * Reliable country context for E.164 normalization. A local number is only
      * normalized when the caller supplies one of these ISO-3166 alpha-2 codes;
      * the service never guesses a country or reinterprets an ambiguous local

@@ -8,6 +8,7 @@ use App\Models\Currency;
 use App\Models\Fulfillment\Fulfillment;
 use App\Models\OrderTrackingEvent;
 use App\Models\Shipment;
+use App\Models\Shipping\ShipmentNotification;
 use App\Models\Warehouse;
 use App\Services\Shipment\ProviderAssignmentService;
 use App\Services\Shipment\ShipmentService;
@@ -103,6 +104,8 @@ class ProviderOverrideAuditTest extends TestCase
     {
         Sanctum::actingAs($this->admin);
         $shipment = $this->shipment();
+        $statusAtOverride = $shipment->fresh()->status;
+        $mirrorBefore = $shipment->order->fresh()->shipment_status;
 
         $response = $this->postJson('/api/v1/admin/shipments/' . $shipment->id . '/provider-override', [
             'provider' => 'alternate',
@@ -112,7 +115,7 @@ class ProviderOverrideAuditTest extends TestCase
 
         $event = OrderTrackingEvent::query()
             ->where('order_id', $shipment->order_id)
-            ->where('event_type', 'shipment.provider_overridden')
+            ->where('event_type', 'shipment.override')
             ->latest('id')
             ->first();
 
@@ -124,14 +127,19 @@ class ProviderOverrideAuditTest extends TestCase
         $this->assertSame('admin', $event->source);
         $this->assertSame($this->admin->id, (int) $event->actor_id);
         $this->assertSame($this->admin->name, $event->actor_name);
-        $this->assertNull($event->old_status);
-        $this->assertNull($event->new_status);
+        $this->assertNotNull($statusAtOverride);
+        $this->assertSame($statusAtOverride, $event->old_status);
+        $this->assertSame($statusAtOverride, $event->new_status);
         $this->assertSame('carrier outage - reroute', $event->admin_notes);
-        $this->assertSame('tracking.shipment.provider_overridden', $event->customer_label_key);
-        $this->assertSame('tracking.shipment.provider_overridden_description', $event->customer_description_key);
+        $this->assertSame('tracking.shipment.override', $event->customer_label_key);
+        $this->assertSame('tracking.shipment.override_description', $event->customer_description_key);
         $this->assertSame($shipment->id, (int) $event->metadata['shipment_id']);
+        $this->assertSame($shipment->uuid, $event->metadata['shipment_uuid']);
+        $this->assertSame('provider', $event->metadata['override_kind']);
         $this->assertSame('internal', $event->metadata['old']['provider_code']);
         $this->assertSame('alternate', $event->metadata['new']['provider_code']);
+        $this->assertSame(0, ShipmentNotification::query()->count());
+        $this->assertSame($mirrorBefore, $shipment->order->fresh()->shipment_status);
 
         $activity = Activity::query()->where('event', 'provider_override')->latest('id')->firstOrFail();
         $this->assertSame($this->admin->id, (int) $activity->causer_id);
@@ -146,15 +154,15 @@ class ProviderOverrideAuditTest extends TestCase
 
     public function test_override_translation_keys_exist_in_english_and_arabic(): void
     {
-        $this->assertSame('Carrier Reassigned', __('tracking.shipment.provider_overridden', [], 'en'));
+        $this->assertSame('Carrier Reassigned', __('tracking.shipment.override', [], 'en'));
         $this->assertSame(
             'The carrier handling your shipment was changed by the store.',
-            __('tracking.shipment.provider_overridden_description', [], 'en')
+            __('tracking.shipment.override_description', [], 'en')
         );
-        $this->assertSame('تغيير شركة الشحن', __('tracking.shipment.provider_overridden', [], 'ar'));
+        $this->assertSame('تغيير شركة الشحن', __('tracking.shipment.override', [], 'ar'));
         $this->assertSame(
             'قام المتجر بتغيير شركة الشحن المسؤولة عن طردك.',
-            __('tracking.shipment.provider_overridden_description', [], 'ar')
+            __('tracking.shipment.override_description', [], 'ar')
         );
     }
 
@@ -168,7 +176,7 @@ class ProviderOverrideAuditTest extends TestCase
 
         $event = OrderTrackingEvent::query()
             ->where('order_id', $shipment->order_id)
-            ->where('event_type', 'shipment.provider_overridden')
+            ->where('event_type', 'shipment.override')
             ->firstOrFail();
 
         $this->assertSame('system', $event->actor_type);
@@ -183,7 +191,7 @@ class ProviderOverrideAuditTest extends TestCase
 
         $explicitEvent = OrderTrackingEvent::query()
             ->where('order_id', $explicit->order_id)
-            ->where('event_type', 'shipment.provider_overridden')
+            ->where('event_type', 'shipment.override')
             ->firstOrFail();
 
         $this->assertSame('10.9.8.7', $explicitEvent->ip_address);

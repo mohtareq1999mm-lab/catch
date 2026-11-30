@@ -116,6 +116,7 @@ final class ProviderAssignmentService
 
             $snapshot = (string) $locked->provider_mode;
             $mode = $this->overrideMode($assignment['provider_code'], $snapshot, $assignment['provider_mode']);
+            $statusAtOverride = (string) $locked->status;
 
             $old = [
                 'provider_code' => $locked->provider_code,
@@ -172,26 +173,29 @@ final class ProviderAssignmentService
                 reason: $reason,
             ));
 
-            // #162: override is audit-only. Record a non-customer-visible timeline
-            // event with actor and notes, and never dispatch a status-change event.
+            // #162/#170: override is audit-only. Record a non-customer-visible
+            // timeline event with actor and notes, and never dispatch a
+            // status-change event. Both status columns repeat the unchanged
+            // shipment status so no real transition is implied.
             OrderTrackingEvent::create([
                 'order_id' => (int) $locked->order_id,
-                'event_type' => 'shipment.provider_overridden',
+                'event_type' => 'shipment.override',
                 'event_timestamp' => now(),
                 'actor_type' => $actor->historyActorType(),
                 'actor_id' => $actor->historyActorId(),
                 'actor_name' => $actorUser?->name ?? 'System',
-                'old_status' => null,
-                'new_status' => null,
+                'old_status' => $statusAtOverride,
+                'new_status' => $statusAtOverride,
                 'metadata' => [
                     'shipment_id' => (int) $locked->id,
                     'shipment_uuid' => $locked->uuid,
+                    'override_kind' => 'provider',
                     'old' => $old,
                     'new' => $new,
                 ],
                 'customer_visible' => false,
-                'customer_label_key' => 'tracking.shipment.provider_overridden',
-                'customer_description_key' => 'tracking.shipment.provider_overridden_description',
+                'customer_label_key' => 'tracking.shipment.override',
+                'customer_description_key' => 'tracking.shipment.override_description',
                 'admin_notes' => $reason,
                 'source' => $source,
                 'ip_address' => $ipAddress,
