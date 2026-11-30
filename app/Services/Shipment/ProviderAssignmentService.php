@@ -8,6 +8,7 @@ use App\Audit\ActivityAuditService;
 use App\Audit\ActivityContext;
 use App\Audit\ActivitySnapshot;
 use App\Enums\Shipping\ProviderMode;
+use App\Enums\Shipping\ShipmentOverrideKind;
 use App\Exceptions\CarrierConfigurationException;
 use App\Exceptions\ProviderOverrideConflictException;
 use App\Models\OrderTrackingEvent;
@@ -189,7 +190,7 @@ final class ProviderAssignmentService
                 'metadata' => [
                     'shipment_id' => (int) $locked->id,
                     'shipment_uuid' => $locked->uuid,
-                    'override_kind' => 'provider',
+                    'override_kind' => ShipmentOverrideKind::PROVIDER->value,
                     'old' => $old,
                     'new' => $new,
                 ],

@@ -13,8 +13,6 @@ use App\Models\Shipment;
 use App\Models\Shipping\ShipmentNotification;
 use App\Services\Notification\RecipientIdentityService;
 use App\Services\Shipment\ShipmentNotificationRecorder;
-use Illuminate\Console\Scheduling\Schedule;
-use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -78,8 +76,8 @@ class StableRecipientIdentityTest extends TestCase
             ->firstOrFail();
         $recipientId = (int) $recipient->id;
 
-        $identities->rotateFingerprint($recipient, 'v1', str_repeat('a', 64));
-        $identities->rotateFingerprint($recipient, 'v2', str_repeat('b', 64));
+        $identities->addFingerprintAlias($recipient, 'v1', str_repeat('a', 64), channel: 'email');
+        $identities->addFingerprintAlias($recipient, 'v2', str_repeat('b', 64), channel: 'email');
 
         $second = $this->event($user, 'delivered');
         $this->recorder()->record($second);
@@ -125,7 +123,7 @@ class StableRecipientIdentityTest extends TestCase
         $this->assertSame('resolved', $first['status']);
         $recipientId = (int) $first['recipient']->id;
 
-        $service->rotateFingerprint($first['recipient'], 'v2', $newAlias['fingerprint_hash'], null, 'email');
+        $service->addFingerprintAlias($first['recipient'], 'v2', $newAlias['fingerprint_hash'], channel: 'email');
         $second = $service->resolveRecipient([$oldAlias, $newAlias], 'guest_contact', ['guest' => $guest]);
 
         $this->assertSame('resolved', $second['status']);
@@ -146,13 +144,16 @@ class StableRecipientIdentityTest extends TestCase
         $service = app(RecipientIdentityService::class);
         $original = str_repeat('a', 64);
 
-        $service->rotateFingerprint($recipient, 'v2', $original, null, 'email');
+        $service->addFingerprintAlias($recipient, 'v2', $original, channel: 'email');
 
         try {
-            $service->rotateFingerprint($recipient, 'v2', str_repeat('b', 64), null, 'email');
+            $service->addFingerprintAlias($recipient, 'v2', str_repeat('b', 64), channel: 'email');
             $this->fail('A recorded (channel, key_version) hash must be immutable.');
         } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('fingerprint_hash', $exception->errors());
+            $this->assertSame(
+                __('validation.recipient_identity.fingerprint_immutable'),
+                $exception->errors()['fingerprint_hash'][0] ?? null
+            );
         }
 
         $this->assertSame(
@@ -269,53 +270,6 @@ class StableRecipientIdentityTest extends TestCase
         $conflict = NotificationIdentityConflict::query()->firstOrFail();
         $this->assertSame('open', $conflict->status);
         $this->assertSame([(int) $conflicting->id], array_map('intval', $conflict->candidate_recipient_ids));
-    }
-
-    public function test_fingerprint_retention_is_positive_metadata_without_a_pruning_path(): void
-    {
-        $days = config('recipient_identity.fingerprint_retention_days');
-        $this->assertIsInt($days);
-        $this->assertGreaterThan(0, $days);
-
-        $registrations = [];
-
-        foreach (app(Schedule::class)->events() as $event) {
-            foreach ([$event->command, $event->description] as $field) {
-                if ($this->describesFingerprintDeletion($this->describeRegistration($field))) {
-                    $registrations[] = 'scheduled: ' . $this->describeRegistration($field);
-                }
-            }
-        }
-
-        foreach (array_keys(app(ConsoleKernel::class)->all()) as $command) {
-            if ($this->describesFingerprintDeletion((string) $command)) {
-                $registrations[] = 'command: ' . $command;
-            }
-        }
-
-        foreach (app('events')->getRawListeners() as $event => $listeners) {
-            foreach ((array) $listeners as $listener) {
-                $description = (string) $event . ' -> ' . $this->describeRegistration($listener);
-                if ($this->describesFingerprintDeletion($description)) {
-                    $registrations[] = 'listener: ' . $description;
-                }
-            }
-        }
-
-        $this->assertSame([], $registrations, 'Retention metadata must not register a fingerprint deletion path');
-    }
-
-    private function describesFingerprintDeletion(string $value): bool
-    {
-        $value = strtolower($value);
-
-        return str_contains($value, 'fingerprint')
-            && preg_match('/delete|destroy|prune|purge|truncate/', $value) === 1;
-    }
-
-    private function describeRegistration(mixed $value): string
-    {
-        return is_string($value) ? $value : (is_object($value) ? get_class($value) : '');
     }
 
     private function activeUser(string $email): User

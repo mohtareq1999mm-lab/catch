@@ -109,6 +109,10 @@ return [
     'cross_sell_deleted' => 'A deleted product cannot be newly added as a recommendation.',
     'cross_sell_invalid' => 'The selected recommendation is invalid.',
 
+    'recipient_identity' => [
+        'fingerprint_immutable' => 'Recorded fingerprint hash is immutable.',
+    ],
+
     'custom' => [
         'attribute-name' => [
             'rule-name' => 'custom-message',
