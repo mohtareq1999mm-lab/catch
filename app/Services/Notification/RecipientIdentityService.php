@@ -256,8 +256,10 @@ class RecipientIdentityService
     }
 
     /**
-     * Rotate one alias version to a new hash on the same recipient. A hash
-     * already owned by another recipient is rejected; no silent auto-merge.
+     * Add an alias version to the same recipient, or reuse an identical
+     * recorded alias. A recorded (channel, version) hash is historical
+     * evidence and cannot be rewritten; a hash owned by another recipient is
+     * rejected without a silent auto-merge.
      *
      * @return NotificationRecipient
      */
@@ -311,13 +313,19 @@ class RecipientIdentityService
                     }
 
                     if ($existing) {
-                        if ($existing->fingerprint_hash === $hash && $cleanMetadata === null) {
+                        // #170: a recorded alias is historical evidence.
+                        // Rotation adds a new version; rewriting the hash of
+                        // an existing (channel, key_version) would erase the
+                        // identity used by earlier notifications.
+                        if ($existing->fingerprint_hash !== $hash) {
+                            throw ValidationException::withMessages([
+                                'fingerprint_hash' => 'Recorded fingerprint hash is immutable.',
+                            ]);
+                        }
+                        if ($cleanMetadata === null) {
                             return $locked->fresh();
                         }
-                        $existing->forceFill([
-                            'fingerprint_hash' => $hash,
-                            'metadata' => $cleanMetadata ?? $existing->metadata,
-                        ])->save();
+                        $existing->forceFill(['metadata' => $cleanMetadata])->save();
 
                         return $locked->fresh();
                     }
