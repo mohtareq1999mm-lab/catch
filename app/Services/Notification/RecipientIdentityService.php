@@ -263,7 +263,7 @@ class RecipientIdentityService
      *
      * @return NotificationRecipient
      */
-    public function rotateFingerprint(
+    public function addFingerprintAlias(
         NotificationRecipient $recipient,
         string $version,
         string $fingerprintHash,
@@ -319,7 +319,7 @@ class RecipientIdentityService
                         // identity used by earlier notifications.
                         if ($existing->fingerprint_hash !== $hash) {
                             throw ValidationException::withMessages([
-                                'fingerprint_hash' => 'Recorded fingerprint hash is immutable.',
+                                'fingerprint_hash' => __('validation.recipient_identity.fingerprint_immutable'),
                             ]);
                         }
                         if ($cleanMetadata === null) {
@@ -347,7 +347,7 @@ class RecipientIdentityService
             }
         }
 
-        throw new \LogicException('Fingerprint rotation retry limit reached.');
+        throw new \LogicException('Fingerprint alias retry limit reached.');
     }
 
     /**

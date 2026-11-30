@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Shipping;
 
+use App\Enums\Shipping\ShipmentOverrideKind;
 use App\Models\Currency;
 use App\Models\Fulfillment\Fulfillment;
 use App\Models\OrderTrackingEvent;
@@ -135,7 +136,7 @@ class ProviderOverrideAuditTest extends TestCase
         $this->assertSame('tracking.shipment.override_description', $event->customer_description_key);
         $this->assertSame($shipment->id, (int) $event->metadata['shipment_id']);
         $this->assertSame($shipment->uuid, $event->metadata['shipment_uuid']);
-        $this->assertSame('provider', $event->metadata['override_kind']);
+        $this->assertSame(ShipmentOverrideKind::PROVIDER->value, $event->metadata['override_kind']);
         $this->assertSame('internal', $event->metadata['old']['provider_code']);
         $this->assertSame('alternate', $event->metadata['new']['provider_code']);
         $this->assertSame(0, ShipmentNotification::query()->count());
