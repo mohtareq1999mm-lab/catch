@@ -369,7 +369,7 @@ class ShipmentNotificationRecorder
     {
         $version = trim((string) config('recipient_identity.key_version', 'v1'));
         if (preg_match('/^[A-Za-z0-9_.:-]{1,32}$/', $version) !== 1) {
-            throw ValidationException::withMessages(['key_version' => 'Invalid recipient identity key version.']);
+            throw ValidationException::withMessages(['key_version' => __('validation.recipient_identity.invalid_key_version')]);
         }
 
         return $version;
