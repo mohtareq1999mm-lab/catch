@@ -10,6 +10,7 @@ use App\Enums\Shipping\ShipmentExceptionSeverity;
 use App\Enums\Shipping\ShipmentExceptionStatus;
 use App\Models\Shipment;
 use App\Models\Shipping\ShipmentException;
+use App\Models\Shipping\ShippingOutbox;
 use App\Models\Shipping\ShippingWebhookEvent;
 use App\Services\General\OrderService;
 use App\Services\Shipment\CarrierCancellationService;
@@ -41,6 +42,9 @@ class ProviderConfirmedCancellationTest extends TestCase
 
         ConfirmingCancellationGateway::$fail = false;
         ConfirmingCancellationGateway::$calls = 0;
+        ConfirmingCancellationGateway::$lookupCalls = 0;
+        ConfirmingCancellationGateway::$cancellationConfirmed = true;
+        ConfirmingCancellationGateway::$confirmationProviderCode = null;
         ConfirmingCancellationGateway::$lastExternalId = '';
     }
 
@@ -59,6 +63,7 @@ class ProviderConfirmedCancellationTest extends TestCase
         $this->assertSame(ShipmentStatus::CANCELLED->value, $cancelled->status);
         $this->assertSame(1, ConfirmingCancellationGateway::$calls);
         $this->assertSame('tracking-187', ConfirmingCancellationGateway::$lastExternalId);
+        $this->assertSame(0, ShippingOutbox::count());
         $this->assertSame(0, ShipmentException::count());
     }
 

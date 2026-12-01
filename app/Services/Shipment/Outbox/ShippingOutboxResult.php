@@ -8,11 +8,15 @@ use App\Enums\Shipping\ShippingOutboxStatus;
 
 final class ShippingOutboxResult
 {
-    /** @param array<string,mixed>|null $payload */
+    /**
+     * @param array<string,mixed>|null $payload
+     * @param bool $terminal Deterministic failure: do not spend retry attempts.
+     */
     public function __construct(
         public readonly ShippingOutboxStatus $status,
         public readonly ?array $payload = null,
         public readonly ?string $error = null,
+        public readonly bool $terminal = false,
     ) {}
 
     /** @param array<string,mixed>|null $payload */
@@ -24,6 +28,12 @@ final class ShippingOutboxResult
     public static function failed(string $error): self
     {
         return new self(ShippingOutboxStatus::FAILED, null, $error);
+    }
+
+    /** Deterministic configuration/validation failure: no blind retries. */
+    public static function terminalFailed(string $error): self
+    {
+        return new self(ShippingOutboxStatus::FAILED, null, $error, true);
     }
 
     public static function unknown(string $error): self

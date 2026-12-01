@@ -18,7 +18,7 @@ use Marvel\Database\Models\User;
 
 class ShipmentNotificationRecorder
 {
-    private static ?bool $stableIdentityAvailable = null;
+    private ?bool $stableIdentityAvailable = null;
 
     public function __construct(private readonly RecipientIdentityService $identities)
     {
@@ -123,11 +123,11 @@ class ShipmentNotificationRecorder
         // Only a positive probe is memoized: a long-running worker that booted
         // before the migration must recover once the tables exist instead of
         // permanently disabling stable links for its whole lifetime.
-        if (self::$stableIdentityAvailable === true) {
+        if ($this->stableIdentityAvailable === true) {
             return true;
         }
 
-        return self::$stableIdentityAvailable = Schema::hasTable('notification_recipients')
+        return $this->stableIdentityAvailable = Schema::hasTable('notification_recipients')
             && Schema::hasColumn('shipment_notifications', 'notification_recipient_id');
     }
 
