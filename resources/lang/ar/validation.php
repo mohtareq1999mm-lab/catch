@@ -112,6 +112,7 @@ return [
 
     'recipient_identity' => [
         'fingerprint_immutable' => 'لا يمكن تغيير تجزئة البصمة المسجلة.',
+        'invalid_key_version' => 'إصدار مفتاح هوية المستلم غير صالح.',
     ],
 
     /*

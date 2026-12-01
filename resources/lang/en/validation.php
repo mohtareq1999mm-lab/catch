@@ -111,6 +111,7 @@ return [
 
     'recipient_identity' => [
         'fingerprint_immutable' => 'Recorded fingerprint hash is immutable.',
+        'invalid_key_version' => 'Invalid recipient identity key version.',
     ],
 
     'custom' => [
