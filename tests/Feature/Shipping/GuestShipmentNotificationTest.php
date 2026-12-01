@@ -10,10 +10,13 @@ use App\Models\OrderTrackingEvent;
 use App\Models\Shipment;
 use App\Models\Shipping\ShipmentNotification;
 use App\Services\Shipment\ShipmentNotificationRecorder;
+use App\Support\UniqueViolation;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Marvel\Database\Models\Order;
 use Tests\TestCase;
 
@@ -80,33 +83,140 @@ class GuestShipmentNotificationTest extends TestCase
         $this->assertTrue($rows->every(fn ($r) => $r->recipient_contact_encrypted === null));
     }
 
-    public function test_guest_recipient_fingerprint_is_keyed_and_not_reversible(): void
+    public function test_key_version_rotation_preserves_guest_dedupe_and_new_events_use_current_version(): void
     {
-        $order = $this->createGuestOrder(['user_email' => 'guest@example.test', 'user_phone' => '']);
+        Config::set('recipient_identity.key_version', 'v1');
+        $order = $this->createGuestOrder(['user_email' => 'rotate@example.test', 'user_phone' => '+201001112233']);
+        $shipment = Shipment::query()->create(['order_id' => $order->id, 'status' => 'pending']);
+        $firstTimeline = $this->timelineEvent($order->id, 'pending', 'picked_up');
+        $event = $this->event($order, $shipment, $firstTimeline, 'pending', 'picked_up');
+        $recorder = app(ShipmentNotificationRecorder::class);
+
+        $recorder->record($event);
+        $firstRows = ShipmentNotification::query()
+            ->where('timeline_event_id', $firstTimeline)
+            ->orderBy('channel')
+            ->get();
+        $this->assertCount(2, $firstRows);
+        $this->assertTrue($firstRows->every(fn ($row) => $row->recipient_fingerprint_version === 'v1'));
+
+        Config::set('recipient_identity.key_version', 'v2');
+        $beforeReplay = ShipmentNotification::query()->count();
+        $recorder->record($event);
+
+        $this->assertSame($beforeReplay, ShipmentNotification::query()->count());
+        $replayed = ShipmentNotification::query()
+            ->where('timeline_event_id', $firstTimeline)
+            ->orderBy('channel')
+            ->get();
+        $this->assertCount(2, $replayed);
+        $this->assertSame($firstRows->pluck('id')->all(), $replayed->pluck('id')->all());
+        $this->assertSame($firstRows->pluck('recipient_id')->all(), $replayed->pluck('recipient_id')->all());
+        $this->assertSame($firstRows->pluck('dedupe_key')->all(), $replayed->pluck('dedupe_key')->all());
+        $this->assertTrue($replayed->every(fn ($row) => $row->recipient_fingerprint_version === 'v1'));
+
+        $secondTimeline = $this->timelineEvent($order->id, 'picked_up', 'out_for_delivery');
+        $recorder->record($this->event($order, $shipment, $secondTimeline, 'picked_up', 'out_for_delivery'));
+
+        $latest = ShipmentNotification::query()
+            ->where('timeline_event_id', $secondTimeline)
+            ->orderBy('channel')
+            ->get();
+        $this->assertCount(2, $latest);
+        $this->assertTrue($latest->every(fn ($row) => $row->recipient_fingerprint_version === 'v2'));
+        foreach ($latest as $index => $row) {
+            $this->assertNotSame('rotate@example.test', $row->recipient_id);
+            $this->assertStringNotContainsString('rotate@example.test', (string) $row->recipient_id);
+            $this->assertSame(64, strlen((string) $row->recipient_id));
+            $this->assertNotSame($firstRows[$index]->recipient_id, $row->recipient_id);
+        }
+    }
+
+    public function test_duplicate_dedupe_key_with_different_recipient_id_is_rejected_by_database(): void
+    {
+        Config::set('recipient_identity.key_version', 'v1');
+        $order = $this->createGuestOrder(['user_email' => 'dedupe@example.test', 'user_phone' => '']);
         $shipment = Shipment::query()->create(['order_id' => $order->id, 'status' => 'pending']);
         $timelineEventId = $this->timelineEvent($order->id, 'pending', 'picked_up');
         $event = $this->event($order, $shipment, $timelineEventId, 'pending', 'picked_up');
 
-        $recorder = app(ShipmentNotificationRecorder::class);
-        $recorder->record($event);
+        app(ShipmentNotificationRecorder::class)->record($event);
+        $initial = ShipmentNotification::query()->where('channel', 'email')->firstOrFail();
+        $this->assertNotNull($initial->dedupe_key);
 
-        // Same order, timeline event and contact: only the secret changes.
-        Config::set('services.shipment_notifications.recipient_secret', 'different-secret');
-        $recorder->record($event);
-
-        $rows = ShipmentNotification::query()
-            ->where('timeline_event_id', $timelineEventId)
-            ->where('channel', 'email')
-            ->orderBy('id')
-            ->get();
-
-        $this->assertSame(2, $rows->count(), 'Changing only the secret must yield a distinct fingerprint row');
-        foreach ($rows as $row) {
-            $this->assertNotSame('guest@example.test', $row->recipient_id);
-            $this->assertStringNotContainsString('guest@example.test', (string) $row->recipient_id);
-            $this->assertSame(64, strlen((string) $row->recipient_id));
+        try {
+            // A concurrent v2 writer computes a different versioned recipient_id
+            // but must not be able to claim the same versionless dedupe key.
+            ShipmentNotification::query()->create([
+                'shipment_id' => $initial->shipment_id,
+                'timeline_event_id' => $initial->timeline_event_id,
+                'channel' => $initial->channel,
+                'recipient_type' => $initial->recipient_type,
+                'recipient_id' => hash('sha256', 'v2-rotated-recipient'),
+                'recipient_fingerprint_version' => 'v2',
+                'status' => $initial->status,
+                'dedupe_key' => $initial->dedupe_key,
+                'payload' => $initial->payload,
+            ]);
+            $this->fail('A duplicate dedupe_key with a different recipient_id was accepted.');
+        } catch (QueryException $e) {
+            $this->assertTrue(UniqueViolation::detect($e), 'Expected a unique-constraint violation.');
         }
-        $this->assertNotSame($rows[0]->recipient_id, $rows[1]->recipient_id);
+
+        $this->assertSame(1, ShipmentNotification::query()->where('channel', 'email')->count());
+        $stored = ShipmentNotification::query()->where('channel', 'email')->firstOrFail();
+        $this->assertSame($initial->recipient_id, $stored->recipient_id);
+        $this->assertSame($initial->dedupe_key, $stored->dedupe_key);
+    }
+
+    public function test_skipped_guest_rows_dedupe_across_key_version_rotation(): void
+    {
+        Config::set('recipient_identity.key_version', 'v1');
+        $order = $this->createGuestOrder(['user_email' => 'not-an-email', 'user_phone' => '']);
+        $shipment = Shipment::query()->create(['order_id' => $order->id, 'status' => 'pending']);
+        $timelineEventId = $this->timelineEvent($order->id, 'pending', 'picked_up');
+        $event = $this->event($order, $shipment, $timelineEventId, 'pending', 'picked_up');
+        $recorder = app(ShipmentNotificationRecorder::class);
+
+        $recorder->record($event);
+        $initial = ShipmentNotification::query()->where('channel', 'email')->firstOrFail();
+        $this->assertSame('skipped', $initial->status);
+        $this->assertSame('v1', $initial->recipient_fingerprint_version);
+        $this->assertNotNull($initial->dedupe_key);
+
+        Config::set('recipient_identity.key_version', 'v2');
+        $recorder->record($event);
+
+        $rows = ShipmentNotification::query()->where('channel', 'email')->get();
+        $this->assertCount(1, $rows);
+        $stored = $rows->firstOrFail();
+        $this->assertSame($initial->id, $stored->id);
+        $this->assertSame($initial->recipient_id, $stored->recipient_id);
+        $this->assertSame('v1', $stored->recipient_fingerprint_version);
+        $this->assertSame($initial->dedupe_key, $stored->dedupe_key);
+    }
+
+    public function test_invalid_recipient_key_version_fails_closed_without_writing_notifications(): void
+    {
+        app()->setLocale('ar');
+        Config::set('recipient_identity.key_version', 'v1/bad');
+        $order = $this->createGuestOrder();
+        $shipment = Shipment::query()->create(['order_id' => $order->id, 'status' => 'pending']);
+        $timelineEventId = $this->timelineEvent($order->id, 'pending', 'picked_up');
+        $event = $this->event($order, $shipment, $timelineEventId, 'pending', 'picked_up');
+
+        $expected = __('validation.recipient_identity.invalid_key_version');
+        $this->assertNotSame('validation.recipient_identity.invalid_key_version', $expected);
+
+        try {
+            app(ShipmentNotificationRecorder::class)->record($event);
+            $this->fail('Invalid recipient identity key version was accepted.');
+        } catch (ValidationException $e) {
+            $this->assertSame($expected, $e->getMessage());
+            $this->assertSame($expected, $e->errors()['key_version'][0]);
+        }
+
+        $this->assertSame(0, ShipmentNotification::query()->count());
     }
 
     public function test_plaintext_contacts_never_appear_in_notification_payload_or_failure_reason(): void

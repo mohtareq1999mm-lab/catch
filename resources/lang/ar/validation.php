@@ -110,6 +110,11 @@ return [
     'cross_sell_deleted' => 'لا يمكن إضافة منتج محذوف كتوصية جديدة.',
     'cross_sell_invalid' => 'التوصية المحددة غير صالحة.',
 
+    'recipient_identity' => [
+        'fingerprint_immutable' => 'لا يمكن تغيير تجزئة البصمة المسجلة.',
+        'invalid_key_version' => 'إصدار مفتاح هوية المستلم غير صالح.',
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Custom Validation Language Lines

@@ -143,6 +143,7 @@ class ShipmentNotificationRecorder
             return;
         }
 
+        $keyVersion = $this->keyVersion();
         $channels = [
             'email' => $this->normalizedEmail($event->order->user_email ?? null),
             'sms' => $this->normalizedPhone($event->order->user_phone ?? null),
@@ -150,41 +151,59 @@ class ShipmentNotificationRecorder
 
         foreach ($channels as $channel => $contact) {
             if ($contact['status'] === 'missing' || $contact['status'] === 'invalid') {
-                $this->storeIntent($this->guestSkippedRow($event, $channel, $contact['reason'], $secret));
+                $this->storeIntent($this->guestSkippedRow($event, $channel, $contact['reason'], $secret, $keyVersion));
                 continue;
             }
 
-            $fingerprint = $this->recipientFingerprint($channel, $contact['value'], (int) $event->timelineEventId, $secret);
             $encryptedContact = $this->encryptContact($contact['value']);
             if ($encryptedContact === null) {
-                $this->storeIntent($this->guestSkippedRow($event, $channel, 'encryption_failed', $secret));
+                $this->storeIntent($this->guestSkippedRow($event, $channel, 'encryption_failed', $secret, $keyVersion));
                 continue;
             }
 
-            $this->storeIntent([
-                'shipment_id' => $event->shipmentId,
-                'timeline_event_id' => $event->timelineEventId,
-                'channel' => $channel,
-                'recipient_type' => 'guest_contact',
-                'recipient_id' => $fingerprint,
-                'recipient_contact_encrypted' => $encryptedContact,
-                'recipient_fingerprint_version' => 'v1',
-                'status' => 'pending',
-                'source' => (string) ($event->source ?: 'direct'),
-                'dedupe_key' => $this->dedupeKey((int) $event->timelineEventId, $channel, 'guest_contact', $fingerprint),
-                'payload' => $this->basePayload($event),
-            ]);
+            $this->storeIntent(array_merge(
+                $this->guestIntentIdentity($event, $channel, $contact['value'], $secret, $keyVersion),
+                [
+                    'recipient_contact_encrypted' => $encryptedContact,
+                    'status' => 'pending',
+                    'failure_reason' => null,
+                ]
+            ));
         }
     }
 
-    private function guestSkippedRow(ShipmentStatusChanged $event, string $channel, string $reason, string $secret): array
-    {
-        $fingerprint = $this->recipientFingerprint(
+    /**
+     * Reuse a fingerprint recorded under any retained version before writing a
+     * new intent. The read is not the dedupe boundary: storeIntent still relies
+     * on the database unique index to arbitrate concurrent writers.
+     *
+     * @return array{shipment_id:mixed,timeline_event_id:mixed,channel:string,recipient_type:string,recipient_id:string,recipient_fingerprint_version:string,source:string,dedupe_key:string,payload:array}
+     */
+    private function guestIntentIdentity(
+        ShipmentStatusChanged $event,
+        string $channel,
+        string $normalizedContact,
+        string $secret,
+        string $keyVersion
+    ): array {
+        $timelineEventId = (int) $event->timelineEventId;
+        $stableFingerprint = $this->versionlessFingerprint($channel, $normalizedContact, $timelineEventId, $secret);
+        $dedupeKey = $this->dedupeKey($timelineEventId, $channel, 'guest_contact', $stableFingerprint);
+        $fingerprint = $this->recipientFingerprint($channel, $normalizedContact, $timelineEventId, $secret, $keyVersion);
+        $version = $keyVersion;
+
+        $retained = $this->retainedGuestRow(
+            $timelineEventId,
             $channel,
-            'missing:' . $event->orderId . ':' . $channel . ':' . $reason,
-            (int) $event->timelineEventId,
-            $secret
+            $normalizedContact,
+            $secret,
+            $keyVersion
         );
+        if ($retained !== null) {
+            $fingerprint = (string) $retained->recipient_id;
+            $version = (string) ($retained->recipient_fingerprint_version ?: $keyVersion);
+            $dedupeKey = (string) ($retained->dedupe_key ?: $dedupeKey);
+        }
 
         return [
             'shipment_id' => $event->shipmentId,
@@ -192,12 +211,67 @@ class ShipmentNotificationRecorder
             'channel' => $channel,
             'recipient_type' => 'guest_contact',
             'recipient_id' => $fingerprint,
+            'recipient_fingerprint_version' => $version,
+            'source' => (string) ($event->source ?: 'direct'),
+            'dedupe_key' => $dedupeKey,
+            'payload' => $this->basePayload($event),
+        ];
+    }
+
+    private function retainedGuestRow(
+        int $timelineEventId,
+        string $channel,
+        string $normalizedContact,
+        string $secret,
+        string $keyVersion
+    ): ?ShipmentNotification {
+        $rows = ShipmentNotification::query()
+            ->where('timeline_event_id', $timelineEventId)
+            ->where('channel', $channel)
+            ->where('recipient_type', 'guest_contact')
+            ->get(['id', 'recipient_id', 'recipient_fingerprint_version', 'dedupe_key']);
+
+        $versions = $rows->pluck('recipient_fingerprint_version')
+            ->filter(fn ($version) => $version !== null && $version !== '')
+            ->map(fn ($version) => (string) $version)
+            ->push($keyVersion)
+            ->unique()
+            ->values();
+
+        foreach ($versions as $version) {
+            $fingerprint = $this->recipientFingerprint($channel, $normalizedContact, $timelineEventId, $secret, $version);
+            $match = $rows->first(fn ($row) => hash_equals((string) $row->recipient_id, $fingerprint));
+            if ($match !== null) {
+                return $match;
+            }
+        }
+
+        return null;
+    }
+
+    private function guestSkippedRow(
+        ShipmentStatusChanged $event,
+        string $channel,
+        string $reason,
+        string $secret,
+        string $keyVersion
+    ): array {
+        $syntheticContact = 'missing:' . $event->orderId . ':' . $channel . ':' . $reason;
+        $timelineEventId = (int) $event->timelineEventId;
+        $stableFingerprint = $this->versionlessFingerprint($channel, $syntheticContact, $timelineEventId, $secret);
+
+        return [
+            'shipment_id' => $event->shipmentId,
+            'timeline_event_id' => $event->timelineEventId,
+            'channel' => $channel,
+            'recipient_type' => 'guest_contact',
+            'recipient_id' => $this->recipientFingerprint($channel, $syntheticContact, $timelineEventId, $secret, $keyVersion),
             'recipient_contact_encrypted' => null,
-            'recipient_fingerprint_version' => 'v1',
+            'recipient_fingerprint_version' => $keyVersion,
             'status' => 'skipped',
             'failure_reason' => $reason,
             'source' => (string) ($event->source ?: 'direct'),
-            'dedupe_key' => $this->dedupeKey((int) $event->timelineEventId, $channel, 'guest_contact', $fingerprint),
+            'dedupe_key' => $this->dedupeKey($timelineEventId, $channel, 'guest_contact', $stableFingerprint),
             'payload' => $this->basePayload($event),
         ];
     }
@@ -211,6 +285,7 @@ class ShipmentNotificationRecorder
             'new_status' => $event->newStatus,
         ]);
 
+        $keyVersion = $this->keyVersion();
         foreach (['email', 'sms'] as $channel) {
             $recipientId = hash('sha256', 'guest:missing-secret:' . $channel . ':' . (int) $event->timelineEventId);
             $this->storeIntent([
@@ -220,7 +295,7 @@ class ShipmentNotificationRecorder
                 'recipient_type' => 'guest_contact',
                 'recipient_id' => $recipientId,
                 'recipient_contact_encrypted' => null,
-                'recipient_fingerprint_version' => 'v1',
+                'recipient_fingerprint_version' => $keyVersion,
                 'status' => 'skipped',
                 'failure_reason' => 'missing_recipient_secret',
                 'source' => (string) ($event->source ?: 'direct'),
@@ -259,13 +334,45 @@ class ShipmentNotificationRecorder
         return hash('sha256', implode('|', ['shipment-notification', $timelineEventId, $channel, $recipientType, $recipientId]));
     }
 
-    private function recipientFingerprint(string $channel, string $normalizedContact, int $timelineEventId, string $secret): string
-    {
+    private function recipientFingerprint(
+        string $channel,
+        string $normalizedContact,
+        int $timelineEventId,
+        string $secret,
+        string $keyVersion
+    ): string {
         return hash_hmac(
             'sha256',
-            'guest:v1:' . $channel . ':' . $timelineEventId . ':' . $normalizedContact,
+            'guest:' . $keyVersion . ':' . $channel . ':' . $timelineEventId . ':' . $normalizedContact,
             $secret
         );
+    }
+
+    /**
+     * Stable identity material for dedupe. Version is deliberately excluded so
+     * a rotation cannot create a second notification for the same event.
+     */
+    private function versionlessFingerprint(
+        string $channel,
+        string $normalizedContact,
+        int $timelineEventId,
+        string $secret
+    ): string {
+        return hash_hmac(
+            'sha256',
+            'guest:' . $channel . ':' . $timelineEventId . ':' . $normalizedContact,
+            $secret
+        );
+    }
+
+    private function keyVersion(): string
+    {
+        $version = trim((string) config('recipient_identity.key_version', 'v1'));
+        if (preg_match('/^[A-Za-z0-9_.:-]{1,32}$/', $version) !== 1) {
+            throw ValidationException::withMessages(['key_version' => __('validation.recipient_identity.invalid_key_version')]);
+        }
+
+        return $version;
     }
 
     private function recipientSecret(): ?string

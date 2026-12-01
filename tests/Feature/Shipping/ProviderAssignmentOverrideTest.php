@@ -286,7 +286,7 @@ class ProviderAssignmentOverrideTest extends TestCase
         // ip), never an ambient service-side request() read.
         $timeline = OrderTrackingEvent::query()
             ->where('order_id', $shipment->order_id)
-            ->where('event_type', 'shipment.provider_overridden')
+            ->where('event_type', 'shipment.override')
             ->latest('id')
             ->firstOrFail();
         $this->assertSame('127.0.0.1', $timeline->ip_address);
