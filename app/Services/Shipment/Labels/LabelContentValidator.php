@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Services\Shipment\Labels;
 
 use App\Exceptions\InvalidLabelContentException;
+use App\Services\Shipment\LabelContentValidator as StrictLabelContentValidator;
+use InvalidArgumentException;
 
 final class LabelContentValidator
 {
+    public function __construct(private readonly StrictLabelContentValidator $strictValidator) {}
+
     /** @var array<string, array{mime:string, magic:list<string>}> */
     private const FORMATS = [
         'pdf' => ['mime' => 'application/pdf', 'magic' => ["%PDF-"]],
@@ -39,6 +43,17 @@ final class LabelContentValidator
         $allowed = config('shipping.labels.allowed_formats', ['pdf', 'png', 'zpl']);
         if (!is_array($allowed) || !in_array($format, $allowed, true)) {
             throw InvalidLabelContentException::invalidFormat();
+        }
+
+        // #175's structural library stays authoritative for formats it knows.
+        // ZPL is validated by magic bytes only because the library has no ZPL
+        // structural parser; do not silently weaken PDF/PNG validation.
+        if ($format === 'pdf' || $format === 'png') {
+            try {
+                $this->strictValidator->assertValid($content, $mime, [$mime], $maxBytes);
+            } catch (InvalidArgumentException) {
+                throw InvalidLabelContentException::invalidMagicBytes();
+            }
         }
 
         if ($filename !== null) {

@@ -21,4 +21,6 @@ enum ProviderEventExceptionType: string
     case TERMINAL_STATE_REVERSAL = 'terminal_state_reversal';
     case OUT_OF_ORDER_EVENT = 'out_of_order_event';
     case GUEST_CARRIER_RETURN = 'guest_carrier_return';
+    case CANCEL_UNSUPPORTED = 'cancel_unsupported';
+    case CANCEL_REJECTED = 'cancel_rejected';
 }

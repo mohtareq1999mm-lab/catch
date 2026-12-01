@@ -33,7 +33,7 @@ final class CarrierCancellationService
     ) {}
 
     /**
-     * @param array{cancelled_by?: int|null, cancel_source?: string} $context
+     * @param array{cancelled_by?: int|null, cancel_source?: string, provider_cancellation_confirmed?: bool} $context
      */
     public function cancel(int $shipmentId, string $reason, array $context = []): Shipment
     {
@@ -44,9 +44,11 @@ final class CarrierCancellationService
             return $this->shipments->cancelShipment($shipmentId, $reason, $context);
         }
 
-        $externalShipmentId = is_string($shipment->tracking_number) && trim($shipment->tracking_number) !== ''
-            ? trim($shipment->tracking_number)
-            : (string) $shipment->getKey();
+        $providerId = is_string($shipment->provider_shipment_id) ? trim($shipment->provider_shipment_id) : '';
+        $trackingId = is_string($shipment->tracking_number) ? trim($shipment->tracking_number) : '';
+        $externalShipmentId = $providerId !== ''
+            ? $providerId
+            : ($trackingId !== '' ? $trackingId : (string) $shipment->getKey());
 
         try {
             $gateway = $this->factories->makeForShipment($shipment, CarrierCapability::CANCEL_SHIPMENT);
@@ -77,6 +79,11 @@ final class CarrierCancellationService
 
             throw new CarrierConfigurationException($message);
         }
+
+        // #152: the provider call above is the confirmation authority for this
+        // path. ShipmentService must not enqueue a second, unconfirmed cancel
+        // for the same request once the provider has already confirmed.
+        $context['provider_cancellation_confirmed'] = true;
 
         return $this->shipments->cancelShipment($shipmentId, $reason, $context);
     }

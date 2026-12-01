@@ -8,10 +8,13 @@ use App\Audit\ActivityAuditService;
 use App\Enums\Shipping\ShippingOutboxStatus;
 use App\Jobs\Shipping\ProcessShippingOutboxJob;
 use App\Models\Shipping\ShippingOutbox;
+use App\Support\UniqueViolation;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class ShippingOutboxService
 {
@@ -532,7 +535,9 @@ class ShippingOutboxService
         }
 
         $max = (int) config('shipping.outbox_max_attempts', 25);
-        $status = $row->attempts >= $max ? ShippingOutboxStatus::FAILED : ShippingOutboxStatus::PENDING;
+        $status = $result->terminal || $row->attempts >= $max
+            ? ShippingOutboxStatus::FAILED
+            : ShippingOutboxStatus::PENDING;
 
         $updated = $this->ownedUpdate($claim, [
             'status' => $status->value,
@@ -640,9 +645,21 @@ class ShippingOutboxService
 
     private function isAmbiguousExternalOutcome(\Throwable $e): bool
     {
+        // A connection failure means the request may already have reached the
+        // provider. Never turn it into a deterministic failure that retries.
         if ($e instanceof \Illuminate\Http\Client\ConnectionException) {
-            $message = strtolower($e->getMessage());
-            return str_contains($message, 'timed out') || str_contains($message, 'timeout') || str_contains($message, 'operation timed out');
+            return true;
+        }
+
+        if ($e instanceof RequestException) {
+            $status = $e->response?->status();
+            if ($status !== null && $status >= 500) {
+                return true;
+            }
+        }
+
+        if ($e instanceof HttpException && $e->getStatusCode() >= 500) {
+            return true;
         }
 
         $message = strtolower($e->getMessage());
@@ -657,19 +674,13 @@ class ShippingOutboxService
 
     private function isUniqueViolation(QueryException $e): bool
     {
-        $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
-        $driverCode = (int) ($e->errorInfo[1] ?? 0);
-
-        return $sqlState === '23000' || $sqlState === '23505' || $driverCode === 1062;
+        return UniqueViolation::detect($e);
     }
 
     private function isConfigured(): bool
     {
-        $processor = app(ShippingOutboxProcessor::class);
-        $reconciler = app(ShippingOutboxReconciler::class);
-
-        return ! $processor instanceof DefaultShippingOutboxProcessor
-            && ! $reconciler instanceof DefaultShippingOutboxReconciler;
+        return ! $this->processor instanceof DefaultShippingOutboxProcessor
+            && ! $this->reconciler instanceof DefaultShippingOutboxReconciler;
     }
 
     private function backoffFor(int $attempts): int
