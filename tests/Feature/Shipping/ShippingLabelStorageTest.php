@@ -69,6 +69,16 @@ class ShippingLabelStorageTest extends TestCase
         $service->store($shipment, 'not-a-real-pdf', 'label.pdf');
     }
 
+    public function test_label_rejects_structurally_truncated_pdf(): void
+    {
+        $shipment = $this->createShipment();
+        $service = app(LabelStorageService::class);
+        $truncated = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+
+        $this->expectException(InvalidLabelContentException::class);
+        $service->store($shipment, $truncated, 'label.pdf');
+    }
+
     public function test_label_rejects_oversized_content(): void
     {
         config(['shipping.labels.max_bytes' => 16]);

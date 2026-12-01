@@ -3,6 +3,7 @@
 namespace App\Services\Shipment;
 
 use App\Enums\ShipmentStatus;
+use App\Enums\Shipping\ShippingOutboxOperationType;
 use App\Models\Fulfillment\Fulfillment;
 use App\Models\Fulfillment\FulfillmentItem;
 use App\Models\Fulfillment\Package;
@@ -15,6 +16,8 @@ use App\Exceptions\ProviderShipmentIdConflictException;
 use App\Services\Fulfillment\FulfillmentTransition;
 use App\Services\Order\DeliveryCompletionInvariant;
 use App\Services\Order\OrderTransitionService;
+use App\Services\Shipment\Outbox\ShippingOutboxOperation;
+use App\Services\Shipment\Outbox\ShippingOutboxService;
 use App\ValueObjects\TransitionActor;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
@@ -45,6 +48,7 @@ class ShipmentService
         private OrderTransitionService $orderTransitions,
         private DeliveryCompletionInvariant $deliveryCompletion,
         private ProviderAssignmentService $providerAssignment,
+        private ShippingOutboxService $outbox,
     ) {}
 
     public function list(array $filters = [], int $perPage = 15)
@@ -397,7 +401,7 @@ class ShipmentService
      * fulfillment refuses: cancellation never moves fulfillment backward.
      * Never writes orders.status — Order Flow stays authoritative.
      *
-     * @param array{cancelled_by?: int|null, cancel_source?: string} $context
+     * @param array{cancelled_by?: int|null, cancel_source?: string, provider_cancellation_confirmed?: bool} $context
      */
     public function cancelShipment(int $shipmentId, string $reason, array $context = []): Shipment
     {
@@ -442,6 +446,15 @@ class ShipmentService
                 'actor_id' => $cancelledBy,
             ]);
 
+            // #152: the durable provider intent commits with the local state
+            // change. Dispatch is afterCommit(), so the provider call cannot
+            // observe a half-written local cancellation. A caller that has
+            // already obtained provider confirmation (CarrierCancellationService)
+            // must not enqueue a second, unconfirmed cancellation.
+            if (! ($context['provider_cancellation_confirmed'] ?? false)) {
+                $this->recordCancellationOutbox($shipment, $reason, $cancelSource, $cancelledBy);
+            }
+
             Log::warning('Shipment cancelled', [
                 'shipment_id' => $shipment->id,
                 'order_id' => $shipment->order_id,
@@ -456,6 +469,45 @@ class ShipmentService
 
             return $fresh;
         });
+    }
+
+    /**
+     * @param array{cancelled_by?: int|null, cancel_source?: string} $context
+     */
+    private function recordCancellationOutbox(
+        Shipment $shipment,
+        string $reason,
+        string $cancelSource,
+        ?int $cancelledBy
+    ): void {
+        $providerCode = is_string($shipment->provider_code) ? trim($shipment->provider_code) : '';
+        if ($providerCode === '' || $providerCode === 'internal') {
+            return;
+        }
+
+        $providerId = is_string($shipment->provider_shipment_id) ? trim($shipment->provider_shipment_id) : '';
+        $trackingId = is_string($shipment->tracking_number) ? trim($shipment->tracking_number) : '';
+        $externalId = $providerId !== '' ? $providerId : ($trackingId !== '' ? $trackingId : (string) $shipment->getKey());
+
+        $mode = is_string($shipment->provider_mode) ? trim($shipment->provider_mode) : '';
+        $authorizedRequestId = hash('sha256', implode('|', [
+            'shipment-cancel',
+            (string) $shipment->getKey(),
+            $cancelSource,
+            (string) $cancelledBy,
+            trim($reason),
+        ]));
+
+        $this->outbox->recordAndDispatch(new ShippingOutboxOperation(
+            ShippingOutboxOperationType::PROVIDER_CANCEL_SHIPMENT,
+            'shipment',
+            (string) $shipment->getKey(),
+            $authorizedRequestId,
+            1,
+            $providerCode,
+            $mode !== '' ? $mode : null,
+            ['provider_shipment_id' => $externalId],
+        ));
     }
 
     /**

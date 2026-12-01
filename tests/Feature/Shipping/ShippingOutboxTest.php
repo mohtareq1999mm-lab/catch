@@ -9,15 +9,18 @@ use App\Enums\Shipping\ShippingOutboxStatus;
 use App\Jobs\Shipping\ProcessShippingOutboxJob;
 use App\Models\Shipment;
 use App\Models\Shipping\ShippingOutbox;
-use App\Services\Shipment\Outbox\DefaultShippingOutboxProcessor;
-use App\Services\Shipment\Outbox\DefaultShippingOutboxReconciler;
+use App\Services\Shipment\Outbox\CarrierCancellationOutboxProcessor;
+use App\Services\Shipment\Outbox\CarrierCancellationOutboxReconciler;
 use App\Services\Shipment\Outbox\ShippingOutboxOperation;
 use App\Services\Shipment\Outbox\ShippingOutboxProcessor;
 use App\Services\Shipment\Outbox\ShippingOutboxReconciler;
 use App\Services\Shipment\Outbox\ShippingOutboxResult;
 use App\Services\Shipment\Outbox\ShippingOutboxService;
+use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -180,12 +183,12 @@ class ShippingOutboxTest extends TestCase
         $this->assertSame('timeout', $fresh->last_error);
     }
 
-    public function test_connection_exception_timeout_is_ambiguous_but_local_connection_error_is_not(): void
+    public function test_every_connection_failure_is_ambiguous_never_a_blind_retry(): void
     {
         $shipment = $this->createShipment();
         $service = app(ShippingOutboxService::class);
         $timeoutRow = $service->record($this->operation($shipment, ['version' => 1]));
-        $localRow = $service->record($this->operation($shipment, ['version' => 2]));
+        $resetRow = $service->record($this->operation($shipment, ['version' => 2]));
 
         $ctx = $this->configuredService();
         $ctx->processor->shouldReceive('process')->twice()->andReturnUsing(function (ShippingOutbox $outbox) use ($timeoutRow) {
@@ -197,11 +200,28 @@ class ShippingOutboxTest extends TestCase
         });
 
         $ctx->service->processById($timeoutRow->id);
-        $ctx->service->processById($localRow->id);
+        $ctx->service->processById($resetRow->id);
 
         $this->assertSame(ShippingOutboxStatus::UNKNOWN->value, $timeoutRow->fresh()->status->value);
-        $this->assertSame(ShippingOutboxStatus::PENDING->value, $localRow->fresh()->status->value);
-        $this->assertStringContainsString('Connection refused', (string) $localRow->fresh()->last_error);
+        $this->assertSame(ShippingOutboxStatus::UNKNOWN->value, $resetRow->fresh()->status->value);
+        $this->assertStringContainsString('Connection refused', (string) $resetRow->fresh()->last_error);
+    }
+
+    public function test_server_error_response_is_ambiguous_never_pending(): void
+    {
+        $shipment = $this->createShipment();
+        $service = app(ShippingOutboxService::class);
+        $row = $service->record($this->operation($shipment, ['version' => 1]));
+
+        $ctx = $this->configuredService();
+        $ctx->processor->shouldReceive('process')->once()->andThrow(
+            new RequestException(new Response(new PsrResponse(503)))
+        );
+
+        $ctx->service->processById($row->id);
+
+        $this->assertSame(ShippingOutboxStatus::UNKNOWN->value, $row->fresh()->status->value);
+        $this->assertNotSame(ShippingOutboxStatus::PENDING->value, $row->fresh()->status->value);
     }
 
     public function test_unknown_operation_is_reconciled_by_provider_lookup_before_retry(): void
@@ -311,7 +331,7 @@ class ShippingOutboxTest extends TestCase
         $this->assertSame(ShippingOutboxStatus::FAILED_UNKNOWN->value, $unknownRow->fresh()->status->value);
     }
 
-    public function test_default_stubs_are_fail_closed_and_not_dispatched(): void
+    public function test_production_handlers_are_bound_and_dispatch_after_commit(): void
     {
         Bus::fake();
         $shipment = $this->createShipment();
@@ -320,9 +340,9 @@ class ShippingOutboxTest extends TestCase
         $row = $service->recordAndDispatch($this->operation($shipment, ['version' => 1]));
 
         $this->assertSame(ShippingOutboxStatus::PENDING->value, $row->fresh()->status->value);
-        Bus::assertNotDispatched(ProcessShippingOutboxJob::class);
-        $this->assertInstanceOf(DefaultShippingOutboxProcessor::class, app(ShippingOutboxProcessor::class));
-        $this->assertInstanceOf(DefaultShippingOutboxReconciler::class, app(ShippingOutboxReconciler::class));
+        Bus::assertDispatched(ProcessShippingOutboxJob::class, fn ($job) => $job->outboxId === $row->id);
+        $this->assertInstanceOf(CarrierCancellationOutboxProcessor::class, app(ShippingOutboxProcessor::class));
+        $this->assertInstanceOf(CarrierCancellationOutboxReconciler::class, app(ShippingOutboxReconciler::class));
     }
 
     public function test_no_external_call_occurs_inside_database_transaction(): void

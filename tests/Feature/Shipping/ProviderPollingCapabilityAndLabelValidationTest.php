@@ -308,16 +308,20 @@ class ProviderPollingCapabilityAndLabelValidationTest extends TestCase
     }
 
     #[Test]
-    public function webhook_verifier_keeps_one_argument_construction_from_number_169(): void
+    public function webhook_verifier_resolves_collaborators_through_dependency_injection(): void
     {
         config([
             'shipping.providers.null.modes.sandbox.enabled' => true,
             'shipping.providers.null.modes.sandbox.webhook.secret' => 'whsec-169',
         ]);
 
-        $verifier = new CarrierWebhookVerifier(config());
+        $verifier = app(CarrierWebhookVerifier::class);
 
         $this->assertSame('X-Shipping-Signature', $verifier->signatureHeader('null'));
+
+        // #169 compatibility: legacy one-argument construction still resolves.
+        $legacy = new CarrierWebhookVerifier(app(\Illuminate\Contracts\Config\Repository::class));
+        $this->assertSame('X-Shipping-Signature', $legacy->signatureHeader('null'));
     }
 
     #[Test]

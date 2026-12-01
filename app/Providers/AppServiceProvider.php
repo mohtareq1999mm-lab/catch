@@ -125,11 +125,11 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(
             \App\Services\Shipment\Outbox\ShippingOutboxProcessor::class,
-            \App\Services\Shipment\Outbox\DefaultShippingOutboxProcessor::class
+            \App\Services\Shipment\Outbox\CarrierCancellationOutboxProcessor::class
         );
         $this->app->bind(
             \App\Services\Shipment\Outbox\ShippingOutboxReconciler::class,
-            \App\Services\Shipment\Outbox\DefaultShippingOutboxReconciler::class
+            \App\Services\Shipment\Outbox\CarrierCancellationOutboxReconciler::class
         );
 
         // StripeGateway lazy-builds its SDK client from config on first use.

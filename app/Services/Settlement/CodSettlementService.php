@@ -4,6 +4,7 @@ namespace App\Services\Settlement;
 
 use App\Audit\ActivityAuditService;
 use App\Audit\ActivitySnapshot;
+use App\Enums\CodOverlapRule;
 use App\Enums\CodStatementAcceptanceStatus;
 use App\Enums\CodSettlementMatchMethod;
 use App\Enums\CodSettlementMatchStatus;
@@ -67,14 +68,14 @@ class CodSettlementService
                 $this->assertNoDuplicateStatement($identity);
                 $overlap = $this->findOverlappingStatement($identity);
                 if ($overlap !== null) {
-                    if ($overlapRule === 'reject') {
+                    if ($overlapRule === CodOverlapRule::REJECT) {
                         throw new InvalidArgumentException(__('cod_settlement.overlapping_statement'));
                     }
 
-                    if ($overlapRule === 'flag') {
+                    if ($overlapRule === CodOverlapRule::FLAG) {
                         $metadata = $identity['metadata'] ?? [];
                         $metadata['overlap'] = [
-                            'rule' => 'flag',
+                            'rule' => CodOverlapRule::FLAG->value,
                             'statement_ids' => [$overlap->id],
                         ];
                         $identity['metadata'] = $metadata;
@@ -1157,18 +1158,15 @@ class CodSettlementService
         return $code;
     }
 
-    private function validateOverlapRule(mixed $value): ?string
+    private function validateOverlapRule(mixed $value): ?CodOverlapRule
     {
         if ($value === null || $value === '') {
             return null;
         }
 
         $rule = $this->stringField($value, 'overlap_rule', 16);
-        if (!in_array($rule, ['flag', 'reject'], true)) {
-            throw $this->invalidPayload('overlap_rule');
-        }
 
-        return $rule;
+        return CodOverlapRule::tryFrom($rule) ?? throw $this->invalidPayload('overlap_rule');
     }
 
     private function assertNoDuplicateStatement(array $identity): void
