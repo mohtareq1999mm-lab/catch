@@ -997,7 +997,7 @@ class EventSystemTest extends TestCase
     /** @test */
     public function mark_cod_as_paid_dispatches_payment_succeeded()
     {
-        Event::fake([PaymentSucceeded::class]);
+        Event::fake([PaymentSucceeded::class, OrderStatusChanged::class]);
 
         $order = $this->createOrderWithPendingTransaction('cod');
 
@@ -1010,7 +1010,7 @@ class EventSystemTest extends TestCase
     /** @test */
     public function mark_cashier_paid_dispatches_payment_succeeded()
     {
-        Event::fake([PaymentSucceeded::class]);
+        Event::fake([PaymentSucceeded::class, OrderStatusChanged::class]);
 
         $order = $this->createOrderWithPendingTransaction('pay_at_cashier');
 
@@ -1025,7 +1025,7 @@ class EventSystemTest extends TestCase
     /** @test */
     public function cancel_unpaid_orders_dispatches_payment_failed()
     {
-        Event::fake([PaymentFailed::class]);
+        Event::fake([PaymentFailed::class, OrderStatusChanged::class]);
 
         Config::set('payment.order_timeout_hours', 1);
 
@@ -1148,6 +1148,10 @@ class EventSystemTest extends TestCase
     /** @test */
     public function order_cancelled_via_service_restores_stock()
     {
+        // OrderStatusChanged explicitly forces the Pusher connection; fake it so
+        // this stock-restoration test never depends on live broadcast credentials.
+        Event::fake([OrderStatusChanged::class]);
+
         $order = $this->createOrderWithItems();
         Transaction::create([
             'order_id' => $order->id,
