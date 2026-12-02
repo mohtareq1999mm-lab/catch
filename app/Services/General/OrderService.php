@@ -293,7 +293,7 @@ class OrderService
             }
 
             $orderData = $request->only(array_merge($this->dataArray, [
-                'fulfillment_type', 'payment_method', 'payment_gateway', 'pickup_location_id',
+                'fulfillment_type', 'payment_method', 'payment_gateway', 'pickup_location_id', 'analytics',
             ]));
             $orderData['user_id'] = $guestId !== null ? null : $request->user()->id;
             $orderData['guest_id'] = $guestId;

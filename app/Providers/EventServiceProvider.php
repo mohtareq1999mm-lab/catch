@@ -181,6 +181,7 @@ class EventServiceProvider extends ServiceProvider
             // (e.g. COD paid after delivery): maybeCompleteOrder inside the
             // sync recovers the delivered step; otherwise a harmless no-op.
             \App\Listeners\SyncOrderWithFulfillmentProgress::class,
+            \App\Listeners\Google\SendGa4PurchaseOnPaymentSucceeded::class,
         ],
         OrderShipped::class => [
             \App\Listeners\RecordOrderShippedInTimeline::class,
@@ -195,6 +196,7 @@ class EventServiceProvider extends ServiceProvider
         ],
         RefundProcessed::class => [
             \App\Listeners\Refund\RecordRefundInTimeline::class,
+            \App\Listeners\Google\SendGa4RefundOnRefundProcessed::class,
         ],
         // #137: shipment status/timeline/mirror writes live only in
         // ShipmentService. No listener writes those aggregates any more; the

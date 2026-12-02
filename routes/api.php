@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\General\GovernorateController;
 use App\Http\Controllers\Api\General\HeroController;
 use App\Http\Controllers\Api\General\HomeController;
 use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\General\OrderAnalyticsClaimController;
 use App\Http\Controllers\Api\General\OrderController;
 use App\Http\Controllers\Api\General\PaymentWebhookController;
 use App\Http\Controllers\Api\General\PaymentGatewayController;
@@ -244,6 +245,10 @@ Route::prefix('v1/general')->group(function () {
                 ->whereNumber('orderId')
                 ->middleware(GuestSurface::ORDER_PAYMENT->middleware())
                 ->name('api.guest.orders.access-tokens');
+            Route::post('orders/{orderId}/analytics-claim', [OrderAnalyticsClaimController::class, 'claimForGuest'])
+                ->whereNumber('orderId')
+                ->middleware(GuestSurface::ORDER_PAYMENT->middleware())
+                ->name('api.guest.orders.analytics-claim');
 
             // Session-bound re-delivery of the tracking link (#80): the owning
             // device only, fresh credential rotated, notifier re-used verbatim.
@@ -281,6 +286,9 @@ Route::prefix('v1/general')->group(function () {
         Route::get('orders', [OrderController::class, 'index']);
         Route::get('orders/{orderId}/invoice', [OrderController::class, 'invoiceByOrderId'])->whereNumber('orderId');
         Route::get('orders/{id}', [OrderController::class, 'show'])->whereNumber('id');
+        Route::post('orders/{orderId}/analytics-claim', [OrderAnalyticsClaimController::class, 'claimForAuthenticatedUser'])
+            ->whereNumber('orderId')
+            ->name('api.general.orders.analytics-claim');
         // Customer self-cancellation (owner-only, pending/processing + unpaid).
         // Delegates to the canonical status pipeline; staff cancellations
         // continue through PATCH /api/v1/orders/status.

@@ -102,6 +102,12 @@ class OrderCreateRequest extends FormRequest
                 Rule::requiredIf(fn () => $this->input('fulfillment_type') === FulfillmentType::PICKUP),
                 'exists:pickup_locations,id',
             ],
+            'analytics' => ['nullable', 'array'],
+            'analytics.client_id' => ['nullable', 'string', 'max:64'],
+            'analytics.session_id' => ['nullable', 'string', 'max:32'],
+            'analytics.consent' => ['nullable', 'array'],
+            'analytics.consent.ad_user_data' => ['nullable', 'string', 'in:GRANTED,DENIED,granted,denied'],
+            'analytics.consent.ad_personalization' => ['nullable', 'string', 'in:GRANTED,DENIED,granted,denied'],
         ];
     }
 

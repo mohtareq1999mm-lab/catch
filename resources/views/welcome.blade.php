@@ -7,6 +7,8 @@
 
     <title>Marvel Laravel</title>
 
+    @include('partials.gtm-head')
+
     <!-- Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@300&display=swap" rel="stylesheet">
 
@@ -68,6 +70,7 @@
 </head>
 
 <body class="welcome">
+    @include('partials.gtm-body')
     <h1>Marvel Laravel</h1>
     <ul>
         <li><a href="https://chawkbazar-laravel-doc.vercel.app/" target="_blank">Documentation</a></li>

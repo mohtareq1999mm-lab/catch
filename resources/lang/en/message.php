@@ -788,5 +788,9 @@ return [
     // Shipping outbox (#178)
     'MESSAGE.SHIPPING_OUTBOX_REQUEUED' => 'Shipping outbox row requeued successfully',
 
+    // Google Analytics / Purchase Claim
+    'ERROR.ORDER_NOT_PAID_FOR_ANALYTICS' => 'Order payment is not yet confirmed for purchase analytics.',
+    'ERROR.ANALYTICS_CLAIM_TOKEN_INVALID' => 'The purchase analytics claim token is invalid or has expired.',
+
     'too_many_requests' => 'Too many requests. Please try again later.',
 ];
