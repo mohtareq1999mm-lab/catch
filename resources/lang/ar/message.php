@@ -699,5 +699,9 @@ return [
     // Shipping outbox (#178)
     'MESSAGE.SHIPPING_OUTBOX_REQUEUED' => 'تمت إعادة إدراج عنصر صندوق الشحن بنجاح',
 
+    // Google Analytics / Purchase Claim
+    'ERROR.ORDER_NOT_PAID_FOR_ANALYTICS' => 'لم يتم تأكيد دفع الطلب بعد لتحليلات الشراء.',
+    'ERROR.ANALYTICS_CLAIM_TOKEN_INVALID' => 'رمز مطالبة تحليلات الشراء غير صالح أو منتهي الصلاحية.',
+
     'too_many_requests' => 'طلبات كثيرة جدًا. يرجى المحاولة لاحقًا.',
 ];

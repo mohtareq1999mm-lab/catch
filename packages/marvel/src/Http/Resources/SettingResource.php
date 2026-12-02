@@ -69,6 +69,7 @@ class SettingResource extends Resource
                 'currency_selection_enabled' => false,
                 'options' => null,
                 'payment_gateways' => $this->gatewayStates(),
+                'google' => app(\App\Services\Google\GoogleEnvironmentGuard::class)->publicFrontendConfig(),
             ];
         }
 
@@ -109,6 +110,7 @@ class SettingResource extends Resource
             'currency_selection_enabled' => (bool) data_get($this->options, 'currency_selection_enabled', false),
             'payment_gateways' => $this->gatewayStates(),
             'options' => $this->options ?? null,
+            'google' => app(\App\Services\Google\GoogleEnvironmentGuard::class)->publicFrontendConfig(),
         ];
     }
 }

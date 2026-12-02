@@ -153,6 +153,8 @@ class OrderCreationService
             return null;
         }
 
+        $this->persistOrderAnalytics($order, $orderData);
+
         // Order Status Flow assignment (local default). Guarded for rolling
         // deploy / suites without the flow tables: legacy pending applies.
         // Fail-closed: unsupported/unavailable shipping types AND flow
@@ -289,8 +291,40 @@ class OrderCreationService
         }
 
         $order->update($updateData);
+        $this->persistOrderAnalytics($order, $orderData);
 
         return $order->fresh();
+    }
+
+    private function persistOrderAnalytics(Order $order, array $orderData): void
+    {
+        if (! Schema::hasTable('order_analytics')) {
+            return;
+        }
+
+        $analyticsInput = $orderData['analytics'] ?? null;
+        if (! is_array($analyticsInput)) {
+            return;
+        }
+
+        $clientId = isset($analyticsInput['client_id']) && is_string($analyticsInput['client_id'])
+            ? trim($analyticsInput['client_id'])
+            : null;
+        $sessionId = isset($analyticsInput['session_id']) && is_string($analyticsInput['session_id'])
+            ? trim($analyticsInput['session_id'])
+            : null;
+        $consent = isset($analyticsInput['consent']) && is_array($analyticsInput['consent'])
+            ? $analyticsInput['consent']
+            : null;
+
+        \App\Models\OrderAnalytics::updateOrCreate(
+            ['order_id' => $order->id],
+            [
+                'client_id' => $clientId !== '' ? $clientId : null,
+                'session_id' => $sessionId !== '' ? $sessionId : null,
+                'consent' => $consent,
+            ]
+        );
     }
 
     public function createOrderItems(Order $order, Cart $cart, array $giftItems = [], ?CheckoutTotals $checkoutTotals = null): bool
