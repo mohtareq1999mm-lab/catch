@@ -189,4 +189,23 @@ class SettingsValidationTest extends TestCase
 
         $response->assertStatus(422);
     }
+
+    /**
+     * order_tax_rate is the one field the documented contract keeps nullable.
+     * The other fields reject explicit null (see the 422 tests above), so this
+     * guards against over-tightening the whole request.
+     *
+     * @test
+     */
+    public function update_accepts_null_order_tax_rate(): void
+    {
+        $this->createExistingSettings();
+
+        $payload = $this->validPayload();
+        $payload['order_tax_rate'] = null;
+
+        $response = $this->putJson(self::PREFIX . '/settings', $payload);
+
+        $response->assertOk();
+    }
 }
