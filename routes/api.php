@@ -37,6 +37,7 @@ use App\Http\Controllers\Api\User\NotificationPreferencesController;
 use App\Http\Controllers\Api\Admin\AnalyticsController;
 use App\Http\Controllers\Api\Admin\AnalyticsExportController;
 use App\Enums\GuestSurface;
+use App\Http\Controllers\Api\Admin\GoogleAdsController;
 use App\Http\Controllers\Api\Admin\GuestTrackingController;
 use App\Http\Controllers\Api\General\Guest\GuestCartController;
 use App\Http\Controllers\Api\General\Guest\GuestCheckoutController;
@@ -387,6 +388,19 @@ Route::prefix('v1/admin/orders')->middleware(['api', 'auth:sanctum', 'throttle:a
         ->whereNumber('orderId')
         ->middleware('permission:update-order-status')
         ->name('api.admin.orders.guest-tracking.revoke');
+});
+
+// Admin Google Ads product campaign management
+Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'throttle:admin'])->group(function () {
+    Route::get('products/{product}/google-ads', [GoogleAdsController::class, 'index'])
+        ->whereNumber('product')
+        ->name('api.admin.products.google-ads.index');
+    Route::post('products/{product}/google-ads', [GoogleAdsController::class, 'store'])
+        ->whereNumber('product')
+        ->name('api.admin.products.google-ads.store');
+    Route::patch('google-ads/{adCampaign}/toggle', [GoogleAdsController::class, 'toggleStatus'])
+        ->whereNumber('adCampaign')
+        ->name('api.admin.google-ads.toggle');
 });
 
 // Legacy admin coupon helpers — backward-compat alias for the pre-existing

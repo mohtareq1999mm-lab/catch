@@ -588,6 +588,11 @@ class Product extends Model implements HasMedia
         return $this->belongsToMany(FlashSaleRequests::class, "flash_sale_requests_products");
     }
 
+    public function googleAdCampaigns(): HasMany
+    {
+        return $this->hasMany(\App\Models\GoogleAdCampaign::class, 'product_id');
+    }
+
     public function loadRelated($slug, $limit = 10, $language = DEFAULT_LANGUAGE)
     {
         $relatedProducts = [];

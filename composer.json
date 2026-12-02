@@ -15,6 +15,7 @@
         "codezero/laravel-unique-translation": "*",
         "darkaonline/l5-swagger": "8.5",
         "doctrine/dbal": "3.7.1",
+        "googleads/google-ads-php": "^34.0",
         "guzzlehttp/guzzle": "7.8.0",
         "karim007/laravel-bkash-tokenize": "dev-main",
         "kingflamez/laravelrave": "dev-master",
