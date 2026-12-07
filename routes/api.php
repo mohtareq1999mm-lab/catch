@@ -392,6 +392,8 @@ Route::prefix('v1/admin/orders')->middleware(['api', 'auth:sanctum', 'throttle:a
 
 // Admin Google Ads product campaign management
 Route::prefix('v1')->middleware(['api', 'auth:sanctum', 'throttle:admin'])->group(function () {
+    Route::get('google-ads/campaign-types', [GoogleAdsController::class, 'campaignTypes'])
+        ->name('api.admin.google-ads.campaign-types');
     Route::get('products/{product}/google-ads', [GoogleAdsController::class, 'index'])
         ->whereNumber('product')
         ->name('api.admin.products.google-ads.index');

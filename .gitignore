@@ -40,3 +40,4 @@ storage/firebase/*.json
 
 .phpunit.cache/
 product_sample_merged*.xlsx
+.meem-v2

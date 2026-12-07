@@ -13,6 +13,7 @@ use Marvel\Database\Models\Product;
  *
  * @property int $id
  * @property int $product_id
+ * @property string $campaign_type
  * @property ?string $google_budget_resource
  * @property ?string $google_campaign_id
  * @property ?string $google_campaign_resource
@@ -22,6 +23,7 @@ use Marvel\Database\Models\Product;
  * @property ?string $product_url
  * @property ?array $headlines
  * @property ?array $descriptions
+ * @property ?array $campaign_settings
  * @property string $status
  * @property ?string $error_message
  * @property \Carbon\Carbon $created_at
@@ -39,6 +41,7 @@ class GoogleAdCampaign extends Model
 
     protected $fillable = [
         'product_id',
+        'campaign_type',
         'google_budget_resource',
         'google_campaign_id',
         'google_campaign_resource',
@@ -48,6 +51,7 @@ class GoogleAdCampaign extends Model
         'product_url',
         'headlines',
         'descriptions',
+        'campaign_settings',
         'status',
         'error_message',
     ];
@@ -56,6 +60,7 @@ class GoogleAdCampaign extends Model
         'daily_budget' => 'float',
         'headlines' => 'array',
         'descriptions' => 'array',
+        'campaign_settings' => 'array',
     ];
 
     public function product(): BelongsTo
