@@ -33,6 +33,7 @@ use App\Http\Controllers\Api\General\OrderTrackingController;
 use App\Http\Controllers\Api\Admin\AdminOrderTrackingController;
 use App\Http\Controllers\Api\Admin\PaymentGatewaySettingsController;
 use App\Http\Controllers\Api\Admin\CouponConfigurationController;
+use App\Http\Controllers\Api\User\AccountController;
 use App\Http\Controllers\Api\User\NotificationPreferencesController;
 use App\Http\Controllers\Api\Admin\AnalyticsController;
 use App\Http\Controllers\Api\Admin\AnalyticsExportController;
@@ -416,6 +417,7 @@ Route::prefix('v1/user')->middleware(['api', 'auth:sanctum', 'throttle:authentic
     Route::post('devices/register', [NotificationPreferencesController::class, 'registerDevice'])->name('api.user.devices.register');
     Route::delete('devices/{deviceId}', [NotificationPreferencesController::class, 'unregisterDevice'])->whereNumber('deviceId')->name('api.user.devices.unregister');
     Route::get('notifications/history', [NotificationPreferencesController::class, 'notificationHistory'])->name('api.user.notifications.history');
+    Route::delete('delete-account', [AccountController::class, 'destroy'])->name('api.user.account.destroy');
 });
 
 
